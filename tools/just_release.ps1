@@ -126,7 +126,10 @@ function Get-AndroidSdk {
     if ($env:ANDROID_HOME) { return $env:ANDROID_HOME }
     if ($env:ANDROID_SDK_ROOT) { return $env:ANDROID_SDK_ROOT }
     if (Test-Path "local.properties") {
-        foreach ($line in Get-Content "local.properties") {
+        # PS 5.1 的 Get-Content 没 BOM 时按 ANSI(GBK) 解 —— local.properties 是
+        # UTF-8 无 BOM，中文注释末尾的多字节序列会把换行符一起吞掉，注释行和
+        # sdk.dir 黏成一行，正则就再也匹配不上了。显式按 UTF-8 读。
+        foreach ($line in Get-Content "local.properties" -Encoding UTF8) {
             if ($line -match '^\s*sdk\.dir\s*=\s*(.+)$') {
                 # local.properties 里是 Properties 转义形态：C\:\\Users\\...\\Sdk
                 return ($matches[1].Trim() -replace '\\:', ':' -replace '\\\\', '\')
