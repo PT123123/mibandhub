@@ -164,6 +164,14 @@ fun RelayScreen(vm: RelayViewModel) {
                 enabled = config.enabled,
                 onCheckedChange = vm::setAutoSync,
             )
+            Spacer(Modifier.height(6.dp))
+            SwitchSettingRow(
+                title = "桌面状态报告通知",
+                subtitle = "电脑每隔几天推来的「最近状态」汇总，收到就弹一条通知",
+                checked = config.reportNotifications,
+                enabled = config.enabled,
+                onCheckedChange = vm::setReportNotifications,
+            )
             Spacer(Modifier.height(12.dp))
 
             Text("自动同步间隔", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

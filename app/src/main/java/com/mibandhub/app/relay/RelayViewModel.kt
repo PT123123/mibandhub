@@ -37,6 +37,9 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
     fun setInterval(minutes: Int) = viewModelScope.launch { repo.updateConfig { it.copy(intervalMinutes = minutes) } }
     fun setServerUrl(url: String) = viewModelScope.launch { repo.updateConfig { it.copy(serverUrl = url) } }
     fun setAlias(alias: String) = viewModelScope.launch { repo.updateConfig { it.copy(sourceAlias = alias) } }
+    /** 是否弹桌面推来的状态报告通知（关掉后桌面端也不再重投）。 */
+    fun setReportNotifications(on: Boolean) =
+        viewModelScope.launch { repo.updateConfig { it.copy(reportNotifications = on) } }
     fun selectDevice(id: String?) = viewModelScope.launch { repo.updateConfig { it.copy(selectedDeviceId = id) } }
     fun clearLogs() = repo.clearLogs()
 }

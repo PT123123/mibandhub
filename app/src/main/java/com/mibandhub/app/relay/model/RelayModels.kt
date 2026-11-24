@@ -107,4 +107,12 @@ data class RelayConfig(
     val sourceAlias: String = "手环管家",
     /** 用户锁定的目标节点 id（null = 自动选第一个发现的）。 */
     val selectedDeviceId: String? = null,
+    /**
+     * 是否弹「桌面状态报告」通知。
+     *
+     * 桌面端每隔几天会把最近 N 天的睡眠 / 运动 / 心率 / 屏幕使用汇总成一份报告推过来，
+     * 由本 App 弹成一条系统通知。关掉后仍然**照常回执**（桌面端据此不再重投），
+     * 只是不弹通知 —— 用户主动关掉的，不该被当成「投递失败」一直重试。
+     */
+    val reportNotifications: Boolean = true,
 )

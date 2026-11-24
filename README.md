@@ -274,6 +274,32 @@ App 连手环只需要两样东西：**手环的 MAC** 和 **AuthKey**（32 位�
 | 手机 → 桌面 | `POST /api/health-motion/v1/push` | `Snapshot` JSON，成功回 `{"ok":true}` |
 | 桌面 → 手机 | `GET /api/health-motion/v1/info` | 手机 `DeviceInfo`（`device_type=phone`、`port` 为随机端口） |
 | 桌面 → 手机 | `GET /api/health-motion/v1/snapshot` | `Snapshot` JSON（仅 `band` 部分） |
+| 桌面 → 手机 | `POST /api/health-motion/v1/report` | 桌面推来的**状态报告** JSON；弹出本地通知后回 `{"ok":true,"report_id":"…"}` |
+
+#### 状态报告（桌面 → 手机）
+
+桌面端每隔几天（默认 5 天）把最近 N 天的睡眠 / 运动 / 心率 / 屏幕使用汇总成一份报告，
+经局域网推过来，手机弹一条本地通知（渠道「状态报告」）。
+
+报文是 **snake_case**，手机端只依赖四个键就能弹通知：
+
+```json
+{
+  "report_id": "2026-11-19-1763520000",
+  "title": "最近 5 天状态",
+  "summary": "睡眠 6.8 小时/晚 · 训练 4 天 32 组",
+  "lines": ["睡眠：5 晚，平均 6.8 小时", "运动：4 天共 32 组、860 次"]
+}
+```
+
+三条约定：
+
+1. **回执必须 echo `report_id`**（`{"ok":true,"report_id":"…"}`）。桌面端据此判断
+   「真的收到了」——只看 HTTP 200 会把「没实现这个端点的手机」误判成已送达。
+2. **没弹出来就回 5xx**（比如用户没给通知权限）。桌面端会每小时重投，
+   等用户开了权限还能收到；桌面侧「状态报告」页会显示「手机端待送达」。
+3. **同一条报告只弹一次**：桌面端重投时 `report_id` 不变，手机端按它去重
+   （`StatusReportNotifier` 记在 SharedPreferences 里）。
 
 `Snapshot` 结构（本 App 只填 `band`，`gym` 由 gymbuddy 侧负责）：
 

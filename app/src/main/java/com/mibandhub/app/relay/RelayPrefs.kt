@@ -38,6 +38,8 @@ internal object RelayKeys {
     val SELECTED_DEVICE = stringPreferencesKey("relay_device_id")
     val LAST_SYNC_AT = longPreferencesKey("relay_last_sync_at")
     val LAST_RESULT = stringPreferencesKey("relay_last_result") // "ok:items:bytes" | "err:msg"
+    /** 是否弹桌面推来的状态报告通知（默认开，用户可在中转页关掉）。 */
+    val REPORT_NOTIFICATIONS = booleanPreferencesKey("relay_report_notifications")
 
     /** 配置格式版本；缺失或小于 [RELAY_SCHEMA_VERSION] 就要跑一次迁移。 */
     val SCHEMA_VERSION = intPreferencesKey("relay_schema_version")
@@ -94,6 +96,8 @@ internal fun relayConfigFrom(p: Preferences): RelayConfig = RelayConfig(
     serverUrl = p[RelayKeys.SERVER_URL] ?: "http://192.168.x.x:18765",
     sourceAlias = p[RelayKeys.ALIAS] ?: "手环管家",
     selectedDeviceId = p[RelayKeys.SELECTED_DEVICE],
+    // 默认开：桌面端每隔几天推一份「最近状态」，用户可以在中转页关掉。
+    reportNotifications = p[RelayKeys.REPORT_NOTIFICATIONS] ?: true,
 )
 
 class RelayPrefs(private val context: Context) {
@@ -111,6 +115,7 @@ class RelayPrefs(private val context: Context) {
             p[RelayKeys.INTERVAL] = cfg.intervalMinutes
             p[RelayKeys.SERVER_URL] = cfg.serverUrl
             p[RelayKeys.ALIAS] = cfg.sourceAlias
+            p[RelayKeys.REPORT_NOTIFICATIONS] = cfg.reportNotifications
             // 用户显式保存即视为当前格式：此后迁移不再覆盖他的选择。
             p[RelayKeys.SCHEMA_VERSION] = RELAY_SCHEMA_VERSION
             if (cfg.selectedDeviceId == null) {

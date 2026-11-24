@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import com.mibandhub.app.link.LinkManager
+import com.mibandhub.app.relay.StatusReportNotifier
 import com.mibandhub.app.service.BandNotificationListener
 import com.mibandhub.app.service.NotifyPermissionReminder
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +84,18 @@ class ShouhuanApp : Application() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_PERMISSION, "权限提醒", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "缺少「通知使用权」等关键权限时的常驻提醒，点击直达系统设置"
+            },
+        )
+
+        // 状态报告走 DEFAULT：桌面端每隔几天推来的「最近状态」汇总，是用户主动要看的
+        // 内容，该有横幅和声音；与其它渠道分开，用户可以单独关掉。
+        manager.createNotificationChannel(
+            NotificationChannel(
+                StatusReportNotifier.CHANNEL_ID,
+                "状态报告",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "桌面端每隔几天推来的最近状态汇总（睡眠 / 运动 / 心率 / 屏幕使用）"
             },
         )
     }

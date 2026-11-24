@@ -109,13 +109,31 @@ object RelayRepository {
                 }
             }
         }
-        // 局域网中转模式下，启动手机侧伴随服务（暴露 /info、/snapshot 供桌面端发现与拉取）；
-        // 切回模拟模式、或用户关掉「中转总开关」都停掉服务，释放端口与组播锁。
+        // 局域网中转模式下，启动手机侧伴随服务（暴露 /info、/snapshot 供桌面端发现与拉取，
+        // 以及 /report 收桌面端推来的状态报告）；切回模拟模式、或用户关掉「中转总开关」
+        // 都停掉服务，释放端口与组播锁。
         if (cfg.mode == RelayMode.LAN && cfg.enabled) {
             LanRelayServer.start(
                 context = app,
                 aliasProvider = { _config.value.sourceAlias },
                 snapshotProvider = { runCatching { payload.buildBatch(_config.value.sourceAlias) }.getOrNull() },
+                reportHandler = { json ->
+                    val id = json.optString("report_id")
+                    // 用户在设置里关掉了报告通知：照常回执（桌面端据此不再重投），
+                    // 只是不弹通知 —— 主动关掉的不能被当成「投递失败」一直重试。
+                    if (!_config.value.reportNotifications) {
+                        log(RelayLogLevel.INFO, "收到桌面端状态报告 $id，但状态报告通知已关闭，不弹出")
+                        true
+                    } else {
+                        val handled = StatusReportNotifier.handle(app, json)
+                        if (handled) {
+                            log(RelayLogLevel.INFO, "收到桌面端状态报告 $id，已在手机上弹出")
+                        } else {
+                            log(RelayLogLevel.WARN, "收到桌面端状态报告 $id，但没弹出来（通知权限未开？）")
+                        }
+                        handled
+                    }
+                },
                 scope = scope,
             )
         } else {
