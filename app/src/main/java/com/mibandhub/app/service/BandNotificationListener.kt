@@ -325,29 +325,47 @@ class BandNotificationListener : NotificationListenerService() {
         // 通知卡片本身不回传任何按键，想让手环能「拒接 / 静音」只能借电话通道。
         // 只在直连手环（主机 / 独立）时生效；从机没连手环，继续走主从转发。
         val role = prefs.linkRole.first()
-        if (role != LinkRole.SLAVE &&
-            CallBridge.get(applicationContext).offerActionableNotification(
+        if (role != LinkRole.SLAVE) {
+            val offer = CallBridge.get(applicationContext).offerActionableNotification(
                 packageName = pkg,
                 notificationKey = sbn.key,
                 appName = appLabel,
                 title = title.ifBlank { "(无标题)" },
                 notification = activeNotification,
             )
-        ) {
-            val timeLabel = "%02d:%02d".format(LocalTime.now().hour, LocalTime.now().minute)
-            prefs.recordNotification(
-                BandNotification(
-                    appName = appLabel,
-                    title = title.ifBlank { "(无标题)" },
-                    body = effectiveBody,
-                    timeLabel = timeLabel,
-                    forwarded = true,
-                    packageName = pkg,
-                    dropReason = "已作为可操作通知推送到手环",
-                ),
-            )
-            Log.d(TAG, "已按可操作通知推送到手环：$appLabel / ${title.take(40)}")
-            return
+            if (offer != CallBridge.OfferResult.NOT_OFFERED) {
+                val timeLabel = "%02d:%02d".format(LocalTime.now().hour, LocalTime.now().minute)
+                if (offer == CallBridge.OfferResult.SHOWN) {
+                    prefs.recordNotification(
+                        BandNotification(
+                            appName = appLabel,
+                            title = title.ifBlank { "(无标题)" },
+                            body = effectiveBody,
+                            timeLabel = timeLabel,
+                            forwarded = true,
+                            packageName = pkg,
+                            dropReason = "已作为可操作通知推送到手环",
+                        ),
+                    )
+                    Log.d(TAG, "已按可操作通知推送到手环：$appLabel / ${title.take(40)}")
+                } else {
+                    // SUPPRESSED_HANDLED：用户已按键处理过，冷却期内不重复弹页
+                    val cooldownMin = CallBridge.HANDLED_KEY_COOLDOWN_MS / 60_000
+                    prefs.recordNotification(
+                        BandNotification(
+                            appName = appLabel,
+                            title = title.ifBlank { "(无标题)" },
+                            body = effectiveBody,
+                            timeLabel = timeLabel,
+                            forwarded = false,
+                            packageName = pkg,
+                            dropReason = "已在手环上按键处理过，$cooldownMin 分钟内不再重复弹页",
+                        ),
+                    )
+                    Log.d(TAG, "可操作通知按键冷却中，不重弹：$appLabel / ${title.take(40)}")
+                }
+                return
+            }
         }
 
         // ---- 主从转发：从机不连手环蓝牙，把过滤完的通知交给局域网主机，由主机推手环 ----

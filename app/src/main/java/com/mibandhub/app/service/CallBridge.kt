@@ -21,6 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 手机通话 / QQ、微信等第三方通话 → 手环来电页的桥。
@@ -34,7 +35,8 @@ import kotlinx.coroutines.launch
  *     （ANSWER_PHONE_CALLS），失败再退回反射 ITelephony。
  *   - 第三方通话：通知监听里识别 CATEGORY_CALL / 「语音通话」「视频通话」等；
  *     拒接优先触发对方通知里自带的「拒绝 / 挂断」按钮。
- *   - 静音：直接静音铃声流（第三方通话连媒体流一起静音），通话结束/超时后恢复。
+ *   - 静音：临时静音铃声/通知流（第三方通话连媒体流一起静音），30 秒后自动恢复。
+ *     全程只动音量、不切系统「静音模式」—— HyperOS 上应用切静音会把「免打扰」一起打开。
  *
  * 只在主线程跑：PhoneStateListener 回调、通知监听回调都切到这里的 scope，
  * 串行处理，不会出现两条来电同时抢 active 状态。
@@ -49,8 +51,14 @@ class CallBridge private constructor(context: Context) {
         private const val EVENT_CALL_IGNORE = 0x09
         private const val EVENT_SILENT_MODE = 0x10
 
-        /** 来电页「静音」后，最多保持这么久再自动恢复（防止漏掉通话结束事件）。 */
-        private const val MUTE_AUTO_RESTORE_MS = 90_000L
+        /**
+         * 「静音」键的临时静音时长：到点自动恢复，不留在静音模式。
+         * 用户明确要求：静音就是「暂时静音三十秒」这种，不要一直静音、更不要触发免打扰。
+         */
+        private const val MUTE_AUTO_RESTORE_MS = 30_000L
+
+        /** 手环上按过「拒接/静音」处理过的可操作通知，这么久内不再重复弹来电页。 */
+        const val HANDLED_KEY_COOLDOWN_MS = 3 * 60_000L
 
         /** 可操作通知在手环上最多停留这么久 —— 通知不像通话有明确的结束事件。 */
         private const val NOTIFICATION_ALERT_TIMEOUT_MS = 60_000L
@@ -114,6 +122,16 @@ class CallBridge private constructor(context: Context) {
     /** 来电从哪里来：系统电话、第三方通知、QQ 全屏来电（无障碍）、可操作通知。 */
     private enum class Source { PHONE, NOTIFICATION, ACCESSIBILITY, NOTIFICATION_ACTION }
 
+    /** 可操作通知的投放结果。 */
+    enum class OfferResult {
+        /** 来电页已推到手环。 */
+        SHOWN,
+        /** 用户已按键处理过这条通知，冷却期内不再重复弹页。 */
+        SUPPRESSED_HANDLED,
+        /** 不满足投放条件，按普通通知继续走。 */
+        NOT_OFFERED,
+    }
+
     private data class ActiveCall(
         val kind: Kind,
         val source: Source,
@@ -153,13 +171,15 @@ class CallBridge private constructor(context: Context) {
     /** 可操作通知的自动撤页计时。 */
     private var actionTimeoutJob: Job? = null
 
-    // 静音前保存的系统音量/铃声模式
+    // 静音前保存的系统音量（只动音量，不碰铃声模式 —— 那是免打扰的入口）
     private var muted = false
     private var muteJob: Job? = null
     private var savedRingVolume = -1
     private var savedMusicVolume = -1
     private var savedAlarmVolume = -1
-    private var savedRingerMode = -1
+
+    /** 手环上按过键处理过的可操作通知 key → 处理时刻；冷却期内不再重复弹页。 */
+    private val handledActionKeys = ConcurrentHashMap<String, Long>()
 
     // ------------------------------------------------------------------
     // 生命周期
@@ -331,10 +351,14 @@ class CallBridge private constructor(context: Context) {
         val appName = resolveAppLabel(packageName)
         val label = buildThirdPartyLabel(appName, title, body)
         val existing = active
-        if (existing?.kind == Kind.THIRD_PARTY && existing.notificationKey == notificationKey) {
-            // 同一条通知更新：接起后 QQ/微信会继续保留「通话中」通知，这时要撤掉来电页
-            if (CALL_ONGOING.any { text.contains(it) }) clearCall()
-            return true
+        if (existing?.kind == Kind.THIRD_PARTY) {
+            // 同一通第三方通话：接起后 QQ/微信会继续保留「通话中」通知（有时连通知 key
+            // 都会换），这时要撤掉来电页；同一条通知的普通更新直接吞掉，不重弹。
+            if (CALL_ONGOING.any { text.contains(it) }) {
+                clearCall()
+                return true
+            }
+            if (existing.notificationKey == notificationKey) return true
         }
         showAlert(
             ActiveCall(
@@ -363,24 +387,37 @@ class CallBridge private constructor(context: Context) {
         appName: String,
         title: String,
         notification: Notification,
-    ): Boolean {
-        if (!prefs.notifyActionableEnabled.first()) return false
+    ): OfferResult {
+        if (!prefs.notifyActionableEnabled.first()) return OfferResult.NOT_OFFERED
         // 复用的是来电页，来电页总开关关掉时也不该出现
-        if (!prefs.callAlertEnabled.first()) return false
+        if (!prefs.callAlertEnabled.first()) return OfferResult.NOT_OFFERED
         val rule = prefs.appRules.first().firstOrNull { it.packageName == packageName }
-        if (rule == null || !rule.actionable) return false
+        if (rule == null || !rule.actionable) return OfferResult.NOT_OFFERED
 
         val current = active
         // 真正的通话优先：已有来电页时，普通通知不抢占
-        if (current != null && current.source != Source.NOTIFICATION_ACTION) return false
-        if (session.connectionState.value != ConnectionState.Authenticated) return false
+        if (current != null && current.source != Source.NOTIFICATION_ACTION) {
+            return OfferResult.NOT_OFFERED
+        }
+        if (session.connectionState.value != ConnectionState.Authenticated) {
+            return OfferResult.NOT_OFFERED
+        }
+
+        // 用户已按键处理过的通知，冷却期内不再重复弹页 —— 有些应用（训练计时器、
+        // 重复提醒类）处理完还会原样重发同一条通知，不拦会变成「点了以后又提醒」。
+        val handledAt = handledActionKeys[notificationKey]
+        if (handledAt != null) {
+            val now = System.currentTimeMillis()
+            if (now - handledAt < HANDLED_KEY_COOLDOWN_MS) return OfferResult.SUPPRESSED_HANDLED
+            handledActionKeys.remove(notificationKey)
+        }
 
         val previous = active
         val label = buildActionableLabel(appName, title)
         if (previous != null && previous.notificationKey == notificationKey &&
             previous.label == label
         ) {
-            return true
+            return OfferResult.SHOWN
         }
 
         val call = ActiveCall(
@@ -396,11 +433,11 @@ class CallBridge private constructor(context: Context) {
         if (!session.sendIncomingCall(label)) {
             // 发送失败：把上一条可操作通知的状态还回去，别把它的按键一起弄丢
             active = previous
-            return false
+            return OfferResult.NOT_OFFERED
         }
         scheduleActionTimeout(notificationKey)
         Log.d(TAG, "可操作通知 -> $label")
-        return true
+        return OfferResult.SHOWN
     }
 
     private suspend fun consumeSystemCallNotification(
@@ -556,6 +593,7 @@ class CallBridge private constructor(context: Context) {
             Log.d(TAG, "手环拒接已关闭，忽略")
             return
         }
+        if (call.source == Source.NOTIFICATION_ACTION) markActionHandled(call.notificationKey)
         val ok = when (call.source) {
             Source.PHONE -> if (call.ringing) endPhoneCall() else false
             Source.NOTIFICATION -> sendRejectIntent(call.rejectIntent)
@@ -576,6 +614,7 @@ class CallBridge private constructor(context: Context) {
             return
         }
         if (call.source == Source.NOTIFICATION_ACTION) {
+            markActionHandled(call.notificationKey)
             // 应用自带「静音」按钮（如 GymBuddy）：让它自己停声音/震动，不动系统音量
             if (sendRejectIntent(call.muteIntent)) {
                 clearCall()
@@ -626,8 +665,14 @@ class CallBridge private constructor(context: Context) {
             actionTimeoutJob = null
             active = null
         } else if (previous != null && previous.kind == call.kind &&
-            previous.label == call.label && previous.notificationKey == call.notificationKey
+            previous.label == call.label
         ) {
+            // 同一通来电（同类别 + 同名字）：系统会反复更新来电通知，有时连通知 key 都换。
+            // ANS New Alert 每发一次手环就振一次，名字没变还重发正是「同一通电话
+            // 振好几回」的来源 —— 只更新通知 key，不重弹。
+            if (previous.notificationKey != call.notificationKey) {
+                active = previous.copy(notificationKey = call.notificationKey)
+            }
             return
         }
         active = call
@@ -672,6 +717,19 @@ class CallBridge private constructor(context: Context) {
     }
 
     /**
+     * 记下「用户已在手环上按过键处理」的可操作通知。有些应用（训练计时器、
+     * 重复提醒类）处理完还会原样重发同一条通知，不拦住就会变成
+     * 「点了以后手环又提醒好几回」。
+     */
+    private fun markActionHandled(notificationKey: String?) {
+        if (notificationKey == null) return
+        val now = System.currentTimeMillis()
+        handledActionKeys[notificationKey] = now
+        // 顺手清掉过期条目，别让表越积越大
+        handledActionKeys.entries.removeIf { now - it.value > HANDLED_KEY_COOLDOWN_MS }
+    }
+
+    /**
      * 通知里可以交给手环「拒接」键执行的处理按钮。
      *
      * 需要 RemoteInput 的「回复」不算 —— 没有输入内容点下去只会失败。
@@ -708,7 +766,6 @@ class CallBridge private constructor(context: Context) {
     private fun muteRinger(includeMedia: Boolean, includeAlarm: Boolean = false) {
         if (muted) return
         val am = audio ?: return
-        savedRingerMode = am.ringerMode
         savedRingVolume = am.getStreamVolume(AudioManager.STREAM_RING)
         savedMusicVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC)
         savedAlarmVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
@@ -730,20 +787,15 @@ class CallBridge private constructor(context: Context) {
                 .onFailure { Log.w(TAG, "静音媒体流失败", it) }
         }
 
-        if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-            runCatching { am.ringerMode = AudioManager.RINGER_MODE_SILENT }
-                .onFailure {
-                    Log.w(TAG, "切换静音模式失败（可能缺少勿扰访问权限），仅静音了铃声流", it)
-                }
-        }
-
+        // 故意不切系统「静音模式」：HyperOS 上应用切静音会把「免打扰」一起打开，
+        // 恢复时还得动用户自己的音量设置。只静音铃声/通知流，到点原样恢复。
         muted = true
         muteJob?.cancel()
         muteJob = scope.launch {
             delay(MUTE_AUTO_RESTORE_MS)
             restoreAudio()
         }
-        Log.d(TAG, "已静音手机铃声")
+        Log.d(TAG, "已临时静音铃声（${MUTE_AUTO_RESTORE_MS / 1000} 秒后自动恢复）")
     }
 
     private fun restoreAudio() {
@@ -753,7 +805,6 @@ class CallBridge private constructor(context: Context) {
         muted = false
         val am = audio ?: return
         runCatching {
-            if (savedRingerMode >= 0) am.ringerMode = savedRingerMode
             if (savedRingVolume >= 0) {
                 am.setStreamVolume(AudioManager.STREAM_RING, savedRingVolume, 0)
             }
@@ -767,7 +818,6 @@ class CallBridge private constructor(context: Context) {
         savedRingVolume = -1
         savedMusicVolume = -1
         savedAlarmVolume = -1
-        savedRingerMode = -1
         Log.d(TAG, "已恢复手机音量")
     }
 
