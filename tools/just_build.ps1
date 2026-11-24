@@ -71,11 +71,17 @@ function Get-GitBash {
         $cands += (Join-Path $gitRoot "bin\bash.exe")
         $cands += (Join-Path $gitRoot "usr\bin\bash.exe")
     }
-    $cands += @(
-        (Join-Path $env:ProgramFiles "Git\bin\bash.exe"),
-        (Join-Path ${env:ProgramFiles(x86)} "Git\bin\bash.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Git\bin\bash.exe")
-    )
+    # 标准安装路径都可能不存在（32 位进程 / 精简 PATH），空值会让 Join-Path
+    # 直接抛错把整条构建链挡死 —— 先判空再拼路径
+    if ($env:ProgramFiles) {
+        $cands += (Join-Path $env:ProgramFiles "Git\bin\bash.exe")
+    }
+    if (${env:ProgramFiles(x86)}) {
+        $cands += (Join-Path ${env:ProgramFiles(x86)} "Git\bin\bash.exe")
+    }
+    if ($env:LOCALAPPDATA) {
+        $cands += (Join-Path $env:LOCALAPPDATA "Programs\Git\bin\bash.exe")
+    }
     foreach ($c in $cands) {
         if ($c -and (Test-Path $c)) { return $c }
     }
