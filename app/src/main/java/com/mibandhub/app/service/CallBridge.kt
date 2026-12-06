@@ -379,7 +379,8 @@ class CallBridge private constructor(context: Context) {
      * 通知卡片本身没有任何回传事件，所以想让手环能按键处理某条通知，只能借来电页。
      *
      * @return true = 已作为可操作通知显示在手环上，调用方不要再发普通通知卡片；
-     *         false = 条件不满足（开关 / 应用规则 / 手环连接 / 已有通话），按普通通知继续。
+     *         false = 条件不满足（开关 / 应用规则 / 没有可用按键 / 手环连接 / 已有通话），
+     *         按普通通知继续。
      */
     suspend fun offerActionableNotification(
         packageName: String,
@@ -420,13 +421,21 @@ class CallBridge private constructor(context: Context) {
             return OfferResult.SHOWN
         }
 
+        // 通知里必须真的有能交给两个按键的动作，才值得借来电页。
+        // 来电页会像真来电一样持续响铃/振动（最长一分钟），而纯展示型通知
+        // （典型例子：桌面端推来的「最近 N 天状态」报告）两个按键对它没有任何意义，
+        // 借用只会让手环把它渲染成来电并反复响 —— 这类通知继续走普通消息卡片。
+        val rejectIntent = findActionIntent(notification)
+        val muteIntent = findMuteIntent(notification)
+        if (rejectIntent == null && muteIntent == null) return OfferResult.NOT_OFFERED
+
         val call = ActiveCall(
             kind = Kind.NOTIFICATION,
             source = Source.NOTIFICATION_ACTION,
             label = label,
             notificationKey = notificationKey,
-            rejectIntent = findActionIntent(notification),
-            muteIntent = findMuteIntent(notification),
+            rejectIntent = rejectIntent,
+            muteIntent = muteIntent,
             ringing = true,
         )
         active = call
