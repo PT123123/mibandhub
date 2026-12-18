@@ -67,6 +67,12 @@ object Gatt {
     val CHAR_ACTIVITY_FETCH = h("00000004")
     val CHAR_ACTIVITY_SAMPLES = h("00000005")
     val CHAR_USER_SETTINGS = h("00000008")
+
+    /**
+     * 手环按键/状态事件（notify）：来电页的拒接/静音、查找手机的开始/结束
+     * 都以首字节的事件号推上来（见 GB HuamiDeviceEvent，以及 BandSession 的
+     * NOTIFY_* 常量）。
+     */
     val CHAR_DEVICE_EVENT = h("00000010")
 
     /**

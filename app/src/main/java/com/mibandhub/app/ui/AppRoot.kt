@@ -9,6 +9,8 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -23,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -72,6 +75,7 @@ import com.mibandhub.app.ui.watchface.WatchFaceScreen
 import com.mibandhub.app.ui.watchface.WatchFaceViewModel
 import com.mibandhub.app.relay.RelayViewModel
 import com.mibandhub.app.relay.ui.RelayScreen
+import com.mibandhub.app.service.FindPhoneAlert
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
@@ -94,6 +98,12 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination
+
+    val context = LocalContext.current
+
+    // 手环「查找手机」正在响铃时，全局盖一层停止入口 —— 除了通知栏按钮，
+    // 用户打开 App（包括点响铃通知进来）也能立刻关掉声音。
+    val findPhoneActive by FindPhoneAlert.active.collectAsStateWithLifecycle()
 
     // 桌面控件点击：MainActivity 收到 onNewIntent 后更新 externalRoute，
     // 这里按底部导航的标准导航参数切过去（pop 到起点不叠历史）。
@@ -253,4 +263,36 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
             composable("relay") { RelayScreen(relayVm) }
         }
     }
+
+    // 手环找手机期间盖在最上层：应用内也要有一个一眼可见的关闭入口，
+    // 不能只靠下拉通知栏（尤其从响铃通知点开 App 时，进来就该知道怎么停）。
+    if (findPhoneActive) {
+        FindPhoneRingingDialog(onStop = { FindPhoneAlert.requestStop(context) })
+    }
+}
+
+/**
+ * 「手环正在找手机」的全局弹窗。
+ *
+ * 点按钮、点弹窗外、按返回键都按「已找到」处理：这个弹窗是响铃期间唯一的
+ * 应用内控制面，关掉却继续响会让人以为没关成功。想让它继续响就别点它 ——
+ * 手环那边不退出查找就会一直响（最长 [FindPhoneAlert] 的兜底时长）。
+ */
+@Composable
+private fun FindPhoneRingingDialog(onStop: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onStop,
+        title = { Text("手环正在找手机") },
+        text = {
+            Text(
+                "手机正在响铃和振动。找到后点下面的按钮停止；" +
+                    "在手环上退出查找页也会自动停。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        confirmButton = {
+            Button(onClick = onStop) { Text("已找到，停止响铃") }
+        },
+    )
 }

@@ -105,6 +105,12 @@ class BandSession(
 
         /** 手环设备事件：手机静音模式状态变化（部分固件会用来上报「静音」）。 */
         private const val NOTIFY_SILENT_MODE = 0x10
+
+        /** 手环设备事件：进入了「查找手机」页，手机该响铃。 */
+        private const val NOTIFY_FIND_PHONE_START = 0x08
+
+        /** 手环设备事件：退出了「查找手机」页，手机该停止响铃。 */
+        private const val NOTIFY_FIND_PHONE_STOP = 0x0f
     }
 
     private val connection = BandConnection(context)
@@ -149,6 +155,16 @@ class BandSession(
      */
     private val _callEvents = MutableSharedFlow<Int>(extraBufferCapacity = 16)
     val callEvents: SharedFlow<Int> = _callEvents
+
+    /**
+     * 手环上的「查找手机」：true = 进入查找页（手机响铃），false = 退出（停止响铃）。
+     *
+     * 事件来自设备事件特征 00000010 的 0x08 / 0x0f（GB HuamiDeviceEvent 的
+     * FIND_PHONE_START / FIND_PHONE_STOP）。同样用 SharedFlow —— 一次性动作，
+     * 不能给新订阅者重放，否则连上手环就会莫名其妙响一轮。
+     */
+    private val _findPhoneEvents = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
+    val findPhoneEvents: SharedFlow<Boolean> = _findPhoneEvents
 
     /**
      * 固件/表盘通道（1531）推上来的原始回复。
@@ -223,7 +239,7 @@ class BandSession(
         connection.enableNotify(Gatt.CHAR_HR_MEASUREMENT)
         refreshBattery()
         enableRealtimeSteps()
-        enableCallEvents()
+        enableDeviceEvents()
         return@withLock true
     }
 
@@ -343,15 +359,24 @@ class BandSession(
                         "认证上报 <- " + msg.value.joinToString(" ") { "%02x".format(it) },
                     )
 
-                    // 手环按键/状态事件。来电页的「拒接（0x07）/ 静音（0x09）」
-                    // 就从这里来；其他事件目前只打日志，保留原始字节便于排查。
+                    // 手环按键/状态事件。来电页的「拒接（0x07）/ 静音（0x09）」、
+                    // 「查找手机」的开始（0x08）/ 结束（0x0f）都从这里来；
+                    // 其他事件目前只打日志，保留原始字节便于排查。
                     Gatt.CHAR_DEVICE_EVENT -> {
                         val event = msg.value.firstOrNull()?.toInt()?.and(0xff)
                         if (event != null) {
-                            if (event == NOTIFY_CALL_REJECT || event == NOTIFY_CALL_IGNORE ||
-                                event == NOTIFY_SILENT_MODE
-                            ) {
-                                _callEvents.tryEmit(event)
+                            when (event) {
+                                NOTIFY_CALL_REJECT, NOTIFY_CALL_IGNORE, NOTIFY_SILENT_MODE ->
+                                    _callEvents.tryEmit(event)
+
+                                NOTIFY_FIND_PHONE_START -> {
+                                    _findPhoneEvents.tryEmit(true)
+                                    // 回执要写 BLE，别卡住这条 collect：否则回执等写入
+                                    // 回调的十几秒里，后面的来电/查找事件全被堵住。
+                                    scope.launch { acknowledgeFindPhone() }
+                                }
+
+                                NOTIFY_FIND_PHONE_STOP -> _findPhoneEvents.tryEmit(false)
                             }
                             log(
                                 "设备事件 <- " +
@@ -456,21 +481,39 @@ class BandSession(
     }
 
     // ------------------------------------------------------------------
-    // 来电页（ANS New Alert 类别 3）
+    // 设备事件：来电页 + 查找手机
     // ------------------------------------------------------------------
 
     /**
-     * 订阅手环设备事件（00000010）—— 来电页上的「拒接 / 静音」从这里上来。
-     * 这条特征缺失时不影响普通通知，只是手环上的按键控制不可用。
+     * 订阅手环设备事件（00000010）—— 来电页上的「拒接 / 静音」、
+     * 手环上的「查找手机」都从这里上来。
+     * 这条特征缺失时不影响普通通知，只是手环上的按键控制/查找手机不可用。
      */
-    private suspend fun enableCallEvents() {
+    private suspend fun enableDeviceEvents() {
         if (!connection.hasCharacteristic(Gatt.CHAR_DEVICE_EVENT)) {
-            log("没有设备事件特征（00000010），来电按键控制不可用")
+            log("没有设备事件特征（00000010），来电按键与查找手机不可用")
             return
         }
         if (!connection.enableNotify(Gatt.CHAR_DEVICE_EVENT)) {
-            log("订阅设备事件失败，来电按键控制不可用")
+            log("订阅设备事件失败，来电按键与查找手机不可用")
         }
+    }
+
+    /**
+     * 「查找手机」回执：手环上报 0x08 后必须回写配置特征 06 14 00 00
+     * （字节来源见 [BandSettings.findPhoneAckCommand]），手环才会显示
+     * 「手机响铃中」而不是一直停在「正在连接手机」。
+     */
+    private suspend fun acknowledgeFindPhone() {
+        if (!connection.hasCharacteristic(Gatt.CHAR_CONFIGURATION)) {
+            log("查找手机回执失败：没有配置特征（00000003）")
+            return
+        }
+        val ok = connection.write(
+            Gatt.CHAR_CONFIGURATION,
+            BandSettings.findPhoneAckCommand(),
+        )
+        log(if (ok) "已回执查找手机" else "查找手机回执写入失败")
     }
 
     /**

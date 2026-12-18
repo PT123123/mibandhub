@@ -98,6 +98,21 @@ class ShouhuanApp : Application() {
                 description = "桌面端每隔几天推来的最近状态汇总（睡眠 / 运动 / 心率 / 屏幕使用）"
             },
         )
+
+        // 查找手机走 HIGH：要能亮屏提醒（横幅），但渠道本身静音 —— 铃声和振动
+        // 由 FindPhoneAlert 自己循环播放，渠道再响一声只会和铃声打架。
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_FIND_PHONE,
+                "查找手机",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "手环上触发「查找手机」时的响铃状态与「已找到」按钮"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            },
+        )
     }
 
     companion object {
@@ -113,5 +128,8 @@ class ShouhuanApp : Application() {
 
         /** 权限提醒渠道：缺「通知使用权」时的常驻通知。 */
         const val CHANNEL_PERMISSION = "permission_reminder"
+
+        /** 查找手机渠道：响铃期间的状态通知与「已找到」按钮。 */
+        const val CHANNEL_FIND_PHONE = "find_phone"
     }
 }

@@ -104,6 +104,15 @@ object BandSettings {
 
     private const val ITEM_WATCHFACE_ID = 0x12
 
+    /**
+     * 「查找手机」回执（GB `AmazfitBipService.COMMAND_ACK_FIND_PHONE_IN_PROGRESS`）。
+     *
+     * 手环进入查找手机页后会先上报设备事件 0x08，手机收到后必须回这条
+     * `06 14 00 00`（配置特征 00000003），手环才把页面切到「手机响铃中」。
+     * 不回执的话页面会一直停在「正在连接手机」。
+     */
+    fun findPhoneAckCommand(): ByteArray = byteArrayOf(0x06, 0x14, 0x00, 0x00)
+
     // ------------------------------------------------------------------
     // 开关类设置 —— 直写配置特征（00000003），头字节 ENDPOINT_DISPLAY = 0x06
     // ------------------------------------------------------------------

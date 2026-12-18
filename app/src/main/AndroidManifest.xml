@@ -47,6 +47,9 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
+    <!-- 手环「查找手机」：响铃期间持续振动（FindPhoneAlert）。 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- 配对页「扫码填入」+ 心率页「闪光灯测心率」共用相机权限。
          闪光灯走 CameraX 的 enableTorch()，不需要 android.permission.FLASHLIGHT；
          两个 uses-feature 都设 required=false，没相机/没闪光灯的设备照样能装，

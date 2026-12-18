@@ -63,6 +63,9 @@ class BandService : Service() {
     private val prefs by lazy { BandPrefs(this) }
     private val session by lazy { BandSessionProvider.get(this) }
 
+    /** 手环「查找手机」的响铃器（见 [FindPhoneAlert]）。 */
+    private val findPhoneAlert by lazy { FindPhoneAlert(this) }
+
     /** 每分钟跳一格：驱动睡眠日期越过零点、电量定时重读这类「没有流变化」的刷新。 */
     private val tick = MutableStateFlow(0)
 
@@ -138,6 +141,14 @@ class BandService : Service() {
         // 通话桥：保活服务常驻，顺便把系统来电监听挂上；
         // 通知监听里也有一处 start()，两处幂等，不互相覆盖。
         CallBridge.get(this).start()
+
+        // 手环「查找手机」：0x08 开始响铃 / 0x0f 停止。服务是常驻的，
+        // 订阅放在这里即可，断线重连后新建的会话事件照样能从这条流里收到。
+        scope.launch {
+            session.findPhoneEvents.collect { started ->
+                if (started) findPhoneAlert.start() else findPhoneAlert.stop()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -145,6 +156,12 @@ class BandService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
+        }
+        // 通知栏「已找到，停止响铃」：响铃器在跑，服务必然还活着，
+        // 这里只需要停掉声音，不碰常驻通知和连接。
+        if (intent?.action == ACTION_STOP_FIND_PHONE) {
+            findPhoneAlert.stop()
+            return START_STICKY
         }
         // APP_OPEN 是「服务已在跑、通知别动」的轻量触发（Activity onResume 发来）：
         // 再走一遍 startAsForeground 会把常驻通知重置成占位文案，StateFlow 不变更
@@ -168,6 +185,8 @@ class BandService : Service() {
     }
 
     override fun onDestroy() {
+        // 服务都退了就别留着一个响不停的闹钟：停铃、撤通知、恢复音量
+        findPhoneAlert.stop()
         runCatching { unregisterReceiver(batteryReceiver) }
         scope.cancel()
         super.onDestroy()
@@ -588,6 +607,9 @@ class BandService : Service() {
         private const val TAG = "BandService"
         private const val BAND_APP_NAME = "手环管家"
         const val ACTION_STOP = "com.mibandhub.app.action.STOP_KEEP_ALIVE"
+
+        /** 通知栏「已找到，停止响铃」（见 [FindPhoneAlert]）。 */
+        const val ACTION_STOP_FIND_PHONE = "com.mibandhub.app.action.STOP_FIND_PHONE"
 
         /** 「app 在前台」的轻量触发：只跑自动连接/自动拉取的判断，不动常驻通知。 */
         const val ACTION_APP_OPEN = "com.mibandhub.app.action.APP_OPEN"
