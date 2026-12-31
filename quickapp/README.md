@@ -22,6 +22,7 @@ quickapp/
 │   ├── build.ps1           # 一键：同步样式 → 语法体检 → 协议体检 → 打包
 │   ├── inline-style.js     # 把 theme.css 内联进各页面（Vela 不支持 @import）
 │   ├── check.js            # 秒级语法体检（JSON + <script> 能否编译）
+│   ├── lint-ux.js          # Vela 兼容性挑刺（@import / 后代选择器 / em 单位 / 事件函数是否存在）
 │   └── validate-payload.js # 手机端样例 ↔ 手环端字段对齐（防协议漂移）
 ├── src/
 │   ├── manifest.json       # 包名 / 权限 / 路由（5 页）
@@ -51,12 +52,13 @@ quickapp/
 ## 构建
 
 ```powershell
-# 一条命令搞定：内联样式 → 语法体检 → 协议体检 → 打包
+# 一条命令搞定：内联样式 → 语法体检 → UX 兼容性 → 协议体检 → 打包
 .\tools\build.ps1
 
-# 或者手动四步
+# 或者手动五步
 node tools/inline-style.js
 node tools/check.js
+node tools/lint-ux.js
 node tools/validate-payload.js
 node node_modules\aiot-toolkit\lib\bin.js build
 ```
@@ -93,9 +95,9 @@ openssl pkcs12 -in debug.p12 -clcerts -nokeys -out sign/certificate.pem
 - `dist/*.debug.rpk` → 小米运动健康里的三方应用调试页安装（社区工具 `oryonatan/xiaomi-band-development` 就是用 ADB 拉起 `com.xiaomi.wearable` 的 `ThirdAppDebugFragment` 自动填包名安装）。
 - 或者用 OronBox / MiWearBridge 把 rpk 推进去。
 
-## 加一个新组件（比如「日程提醒」）
+## 加一个新组件（以「睡眠」为例）
 
-1. `src/common/scripts/widgets.js`：把那条目的 `status` 改成 `wip`，`page` 填页面路径。
+1. `src/common/scripts/widgets.js`：把那条目的 `status` 从 `planned` 改成 `ready`（或先 `wip`），`page` 填页面路径。
 2. `src/pages/<name>/<name>.ux`：照样板写页面，样式块跑 `node tools/inline-style.js` 生成。
 3. `src/manifest.json`：`router.pages` 里加一条。
 4. `phone/PROTOCOL.md` 加新 `type`，手机端组包推送，`feed.js` 里加一个分支 + 一份 storage 缓存键。
