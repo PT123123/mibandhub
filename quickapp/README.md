@@ -10,6 +10,7 @@
 - **股票**：涨跌家数、一键按涨幅排序、最多 5 支、每支带近月迷你走势；涨红跌绿。
 - **日程**：下一件事大字 + 倒计时 chip（30 秒自刷），后面 3 条时间线；数据来自手机端已有的日程存储。
 - **关于**：包名、协议版本、通道状态、三份数据各自的时间戳、组件接入进度 —— 排查链路问题就看这一页。
+  底下还有两个联调按钮：**填入示例数据**（手机端没接上时先看效果，数据来自 `scripts/demo.js`）、**清空**。
 
 ## 目录
 
@@ -18,11 +19,12 @@ quickapp/
 ├── package.json            # aiot-toolkit 构建脚本
 ├── .npmrc                  # 国内镜像
 ├── tools/
-│   ├── build.ps1           # 一键：同步样式 → 体检 → 打包
+│   ├── build.ps1           # 一键：同步样式 → 语法体检 → 协议体检 → 打包
 │   ├── inline-style.js     # 把 theme.css 内联进各页面（Vela 不支持 @import）
-│   └── check.js            # 秒级语法体检（JSON + <script> 能否编译）
+│   ├── check.js            # 秒级语法体检（JSON + <script> 能否编译）
+│   └── validate-payload.js # 手机端样例 ↔ 手环端字段对齐（防协议漂移）
 ├── src/
-│   ├── manifest.json       # 包名 / 权限 / 路由（4 页）
+│   ├── manifest.json       # 包名 / 权限 / 路由（5 页）
 │   ├── app.ux              # 入口，onCreate 建 interconnect 连接
 │   ├── i18n/defaults.json
 │   ├── common/
@@ -49,14 +51,19 @@ quickapp/
 ## 构建
 
 ```powershell
-# 一条命令搞定：内联样式 → 语法体检 → 打包
+# 一条命令搞定：内联样式 → 语法体检 → 协议体检 → 打包
 .\tools\build.ps1
 
-# 或者手动三步
+# 或者手动四步
 node tools/inline-style.js
 node tools/check.js
+node tools/validate-payload.js
 node node_modules\aiot-toolkit\lib\bin.js build
 ```
+
+`validate-payload.js` 会拿 `phone/sample-*.json` 走一遍手环端真实用到的格式化函数：
+字段缺失、`hours` 不是 24 格、`spark` 超 30 点、单条超 8KB、`WatchFeedSender.kt` 改了字段名但样例没跟，都会直接报出来。
+改协议或改手机端组包后先跑它，比装到表上快得多。
 
 产物：`dist/com.mibandhub.app.debug.<version>.rpk`（约 51KB）。
 正式包：`node node_modules\aiot-toolkit\lib\bin.js release`，需要 `sign/` 下的证书。

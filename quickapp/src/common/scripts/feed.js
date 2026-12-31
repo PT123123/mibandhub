@@ -56,11 +56,19 @@ function emit() {
   }
 }
 
-function persist(key, value) {
+// 落盘时塞一个 __at（收到时刻），冷启动恢复出来的时间戳才不会变 0
+function persist(key, value, at) {
   try {
+    var copy = {}
+    for (var k in value) {
+      if (Object.prototype.hasOwnProperty.call(value, k)) {
+        copy[k] = value[k]
+      }
+    }
+    copy.__at = at || Date.now()
     storage.set({
       key: key,
-      value: JSON.stringify(value)
+      value: JSON.stringify(copy)
     })
   } catch (e) {
     console.log('storage.set failed: ' + e)
@@ -137,30 +145,30 @@ function handleMessage(payload) {
   if (msg.type === 'focus' && msg.data) {
     state.focus = msg.data
     state.focusAt = now
-    persist(KEY_FOCUS, msg.data)
+    persist(KEY_FOCUS, msg.data, now)
   } else if (msg.type === 'stock' && msg.data) {
     state.stock = msg.data
     state.stockAt = now
-    persist(KEY_STOCK, msg.data)
+    persist(KEY_STOCK, msg.data, now)
   } else if (msg.type === 'schedule' && msg.data) {
     state.schedule = msg.data
     state.scheduleAt = now
-    persist(KEY_SCHEDULE, msg.data)
+    persist(KEY_SCHEDULE, msg.data, now)
   } else if (msg.type === 'full') {
     if (msg.focus) {
       state.focus = msg.focus
       state.focusAt = now
-      persist(KEY_FOCUS, msg.focus)
+      persist(KEY_FOCUS, msg.focus, now)
     }
     if (msg.stock) {
       state.stock = msg.stock
       state.stockAt = now
-      persist(KEY_STOCK, msg.stock)
+      persist(KEY_STOCK, msg.stock, now)
     }
     if (msg.schedule) {
       state.schedule = msg.schedule
       state.scheduleAt = now
-      persist(KEY_SCHEDULE, msg.schedule)
+      persist(KEY_SCHEDULE, msg.schedule, now)
     }
   } else if (msg.type === 'hello') {
     state.connected = true
@@ -188,21 +196,21 @@ var api = {
     restore(KEY_FOCUS, function (v) {
       if (v && !state.focus) {
         state.focus = v
-        state.focusAt = v.receivedAt || 0
+        state.focusAt = v.__at || 0
         emit()
       }
     })
     restore(KEY_STOCK, function (v) {
       if (v && !state.stock) {
         state.stock = v
-        state.stockAt = v.receivedAt || 0
+        state.stockAt = v.__at || 0
         emit()
       }
     })
     restore(KEY_SCHEDULE, function (v) {
       if (v && !state.schedule) {
         state.schedule = v
-        state.scheduleAt = v.receivedAt || 0
+        state.scheduleAt = v.__at || 0
         emit()
       }
     })
@@ -275,6 +283,54 @@ var api = {
       console.log('send failed: ' + e)
       return false
     }
+  },
+
+  /**
+   * 直接塞一份数据（演示数据用）。结构就是 { focus, stock, schedule }，
+   * 走的是和真实消息完全一样的落盘 + 通知路径。
+   */
+  inject: function (bundle) {
+    if (!bundle) {
+      return
+    }
+    var now = Date.now()
+    if (bundle.focus) {
+      state.focus = bundle.focus
+      state.focusAt = now
+      persist(KEY_FOCUS, bundle.focus, now)
+    }
+    if (bundle.stock) {
+      state.stock = bundle.stock
+      state.stockAt = now
+      persist(KEY_STOCK, bundle.stock, now)
+    }
+    if (bundle.schedule) {
+      state.schedule = bundle.schedule
+      state.scheduleAt = now
+      persist(KEY_SCHEDULE, bundle.schedule, now)
+    }
+    state.lastUpdate = now
+    emit()
+  },
+
+  /** 清掉三份数据（含缓存），回到「还没同步」的空状态 */
+  clear: function () {
+    state.focus = null
+    state.stock = null
+    state.schedule = null
+    state.focusAt = 0
+    state.stockAt = 0
+    state.scheduleAt = 0
+    state.lastUpdate = 0
+    var keys = [KEY_FOCUS, KEY_STOCK, KEY_SCHEDULE]
+    for (var i = 0; i < keys.length; i++) {
+      try {
+        storage.delete({ key: keys[i] })
+      } catch (e) {
+        console.log('storage.delete failed: ' + e)
+      }
+    }
+    emit()
   },
 
   // 页面用：当前数据是不是「旧的」（超过 2 小时没更新）

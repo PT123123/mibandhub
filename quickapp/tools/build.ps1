@@ -20,18 +20,25 @@ if (-not (Test-Path 'node_modules\aiot-toolkit\lib\bin.js')) {
     exit 1
 }
 
-Write-Host '== 1/3 同步主题样式 ==' -ForegroundColor Cyan
+Write-Host '== 1/4 同步主题样式 ==' -ForegroundColor Cyan
 node tools\inline-style.js
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if (-not $SkipCheck) {
-    Write-Host '== 2/3 语法体检 ==' -ForegroundColor Cyan
+    Write-Host '== 2/4 语法体检 ==' -ForegroundColor Cyan
     node tools\check.js
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    # 协议体检只针对手机端样例，失败时不拦打包，免得样例没同步就构建不动
+    Write-Host '== 3/4 协议体检 ==' -ForegroundColor Cyan
+    node tools\validate-payload.js
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '协议样例有问题，继续打包（手机端联调前先修掉）' -ForegroundColor Yellow
+    }
 }
 
 $mode = if ($Release) { 'release' } else { 'build' }
-Write-Host "== 3/3 打包（$mode）==" -ForegroundColor Cyan
+Write-Host "== 4/4 打包（$mode）==" -ForegroundColor Cyan
 & node 'node_modules\aiot-toolkit\lib\bin.js' $mode
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
