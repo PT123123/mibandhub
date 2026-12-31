@@ -1,25 +1,27 @@
-package com.mibandhub.app.wrist
-
-/*
- * 手机端发送器（参考实现，v1）
- *
- * 作用：把「碎片时间」「股票」两个桌面组件的当前数据，通过小米穿戴 interconnect
- *      通道发给手环上的快应用（quickapp/ 里的 com.mibandhub.app）。
- *
- * 三条硬约束（Vela 官方文档）：
- *   1. 手环快应用 manifest.package 必须等于本 App 的 applicationId；
- *   2. 手环快应用的签名必须与本 App 同一把 key；
- *   3. 通道只对已注册的三方应用开放（未注册会被小米侧拦掉，见 quickapp/README.md 里的备选方案）。
- *
- * 本文件默认不参与 shouhuan 的 Gradle 构建（没引穿戴 SDK），
- * 等接上 SDK 后再把 WATCH_SDK_AVAILABLE 打开、把 TODO 的调用换成真实 API。
- */
+package com.mibandhub.app.watchfeed
 
 import android.content.Context
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
+
+/*
+ * 手机端发送器（参考实现，对应协议 v2）
+ *
+ * 职责只有一件：把已经算好的数据组包，通过穿戴通道发出去。
+ * 数据从哪来不归它管：
+ *   - 碎片时间 → FocusStats.collect(context)
+ *   - 股票     → StockQuotes.fetch(codes)
+ *
+ * 三条硬约束（Vela 官方文档）：
+ *   1. 手环快应用 manifest.package 必须等于本 App 的 applicationId；
+ *   2. 手环快应用的签名必须与本 App 同一把 key；
+ *   3. 通道只对已注册的三方应用开放（未注册会被小米侧拦掉，见 ../README.md 的备选方案）。
+ *
+ * 本文件默认不参与 shouhuan 的 Gradle 构建（没引穿戴 SDK）。
+ * 拿到 SDK 后把 WATCH_SDK_AVAILABLE 改成 true，再补三处 TODO。
+ */
 
 object WatchFeedSender {
 
@@ -61,21 +63,15 @@ object WatchFeedSender {
         .put("app", APP_ID)
         .put("ts", System.currentTimeMillis())
 
-    /**
-     * @param date           展示日期，如 "12-31"
-     * @param totalMinutes   今日碎片总时长（分钟）
-     * @param fragments      「碎片」段数
-     * @param longestMinutes 最长一段专注（分钟）
-     * @param unlockCount    解锁次数，未知传 null
-     * @param topApps        占用最多的应用，Map<名称, 分钟>，取前几项即可
-     */
+    /** v2：多一个 hours（24 个小时格的碎片分钟），手环用它画分布图 */
     fun focusJson(
         date: String,
         totalMinutes: Int,
         fragments: Int,
         longestMinutes: Int,
         unlockCount: Int?,
-        topApps: List<Pair<String, Int>>
+        topApps: List<Pair<String, Int>>,
+        hours: List<Int>? = null
     ): JSONObject {
         val apps = JSONArray()
         topApps.take(6).forEach { (name, minutes) ->
@@ -88,6 +84,11 @@ object WatchFeedSender {
             .put("longestMinutes", longestMinutes)
             .put("topApps", apps)
         if (unlockCount != null) data.put("unlockCount", unlockCount)
+        if (hours != null && hours.size == 24) {
+            val arr = JSONArray()
+            hours.forEach { arr.put(it.coerceAtLeast(0)) }
+            data.put("hours", arr)
+        }
         return JSONObject().put("type", "focus").put("data", data)
     }
 
@@ -125,12 +126,39 @@ object WatchFeedSender {
         return JSONObject().put("type", "stock").put("data", data)
     }
 
-    fun fullJson(focus: JSONObject?, stock: JSONObject?): JSONObject {
+    fun fullJson(focus: JSONObject?, stock: JSONObject?, schedule: JSONObject? = null): JSONObject {
         val out = JSONObject().put("type", "full")
-        // focus/stock 传进来的是带 type 的整包，剥一层
+        // focus/stock/schedule 传进来的是带 type 的整包，剥一层
         if (focus != null) out.put("focus", focus.getJSONObject("data"))
         if (stock != null) out.put("stock", stock.getJSONObject("data"))
+        if (schedule != null) out.put("schedule", schedule.getJSONObject("data"))
         return out
+    }
+
+    /** 一条日程。start/end 用 epoch 毫秒，手环按本地时钟算倒计时。 */
+    data class Event(
+        val title: String,
+        val start: Long,
+        val end: Long,
+        val allDay: Boolean = false
+    )
+
+    fun scheduleJson(date: String, events: List<Event>): JSONObject {
+        val items = JSONArray()
+        events.take(20).forEach { e ->
+            items.put(
+                JSONObject()
+                    .put("title", e.title)
+                    .put("start", e.start)
+                    .put("end", e.end)
+                    .put("allDay", e.allDay)
+            )
+        }
+        val data = JSONObject()
+            .put("date", date)
+            .put("updatedAt", System.currentTimeMillis())
+            .put("items", items)
+        return JSONObject().put("type", "schedule").put("data", data)
     }
 
     // ---------- 发送 ----------
@@ -139,8 +167,39 @@ object WatchFeedSender {
     fun pushStock(context: Context, payload: JSONObject) = send(context, payload)
     fun pushAll(context: Context, payload: JSONObject) = send(context, payload)
 
+    /**
+     * 一次推全量：碎片时间 + 股票 + 日程。
+     * 数据源自己采（FocusStats / StockQuotes），日程由 shouhuan 那边传进来（它本来就有）。
+     */
+    fun pushSnapshot(context: Context, codes: List<String>, events: List<Event> = emptyList()) {
+        val focus = FocusStats.collect(context)
+        val focusPayload = focus?.let {
+            focusJson(
+                date = it.date,
+                totalMinutes = it.totalMinutes,
+                fragments = it.fragments,
+                longestMinutes = it.longestMinutes,
+                unlockCount = it.unlockCount,
+                topApps = it.topApps.map { app -> app.label to app.minutes },
+                hours = it.hours
+            )
+        }
+        val stockPayload = try {
+            val quotes = StockQuotes.fetch(codes, withSpark = true)
+            if (quotes.isEmpty()) null else stockJson(StockQuotes.timeLabel(), quotes)
+        } catch (e: Exception) {
+            Log.w(TAG, "stock fetch failed", e)
+            null
+        }
+        val schedulePayload = if (events.isEmpty()) null else scheduleJson(FocusStats.dateLabel(), events)
+        send(context, fullJson(focusPayload, stockPayload, schedulePayload))
+    }
+
     private fun send(context: Context, payload: JSONObject) {
         val bytes = payload.toString().toByteArray(StandardCharsets.UTF_8)
+        if (bytes.size > 8 * 1024) {
+            Log.w(TAG, "payload ${bytes.size}B 超过 8KB，手环端可能截断")
+        }
         if (!WATCH_SDK_AVAILABLE) {
             Log.i(TAG, "would send ${bytes.size}B: ${payload.optString("type")}")
             return

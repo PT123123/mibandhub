@@ -1,8 +1,8 @@
 {
   "package": "com.mibandhub.app",
   "name": "腕上速览",
-  "versionName": "1.0.0",
-  "versionCode": 1,
+  "versionName": "1.2.0",
+  "versionCode": 3,
   "minPlatformVersion": 1200,
   "icon": "/common/logo.png",
   "deviceTypeList": ["watch"],
@@ -25,7 +25,9 @@
     "pages": {
       "pages/home": { "component": "home" },
       "pages/focus": { "component": "focus" },
-      "pages/stock": { "component": "stock" }
+      "pages/stock": { "component": "stock" },
+      "pages/schedule": { "component": "schedule" },
+      "pages/about": { "component": "about" }
     }
   }
 }

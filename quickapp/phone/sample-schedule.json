@@ -1,0 +1,27 @@
+{
+  "type": "schedule",
+  "data": {
+    "date": "01-01",
+    "updatedAt": 1798780800000,
+    "items": [
+      {
+        "title": "周会 · 迭代评审",
+        "start": 1798784400000,
+        "end": 1798786200000,
+        "allDay": false
+      },
+      {
+        "title": "取快递",
+        "start": 1798790400000,
+        "end": 1798790400000,
+        "allDay": false
+      },
+      {
+        "title": "健身房 · 推日",
+        "start": 1798804800000,
+        "end": 1798812000000,
+        "allDay": false
+      }
+    ]
+  }
+}

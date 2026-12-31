@@ -6,22 +6,29 @@
       <text class="subtitle">{{time}}</text>
     </div>
 
-    <div class="card" for="{{ (i, item) in items }}" style="margin-bottom: 6px;">
+    <div class="card" style="padding-top: 6px; padding-bottom: 6px;">
       <div class="card-row">
-        <text class="value-mid" style="width: 120px;">{{item.name}}</text>
+        <text class="value-mid" style="font-size: 12px;">{{statText}}</text>
+        <text class="{{sortOn ? 'chip chip-on' : 'chip'}}" onclick="toggleSort">{{sortLabel}}</text>
+      </div>
+    </div>
+
+    <div class="card" for="{{ (i, item) in items }}" style="padding: 8px; margin-bottom: 5px;">
+      <div class="card-row">
+        <text class="value-mid" style="width: 130px; font-size: 13px;">{{item.name}}</text>
         <text class="label">{{item.code}}</text>
       </div>
-      <div class="card-row" style="margin-top: 2px;">
-        <text class="value-big" style="width: 120px;">{{item.priceText}}</text>
-        <text class="{{item.color}}" style="width: 92px; text-align: right;">{{item.pctText}}</text>
+      <div class="card-row" style="margin-top: 1px;">
+        <text class="value-mid" style="width: 118px; font-size: 18px;">{{item.priceText}}</text>
+        <text class="{{item.color}}" style="flex: 1; text-align: right; font-size: 13px;">{{item.pctText}}</text>
       </div>
-      <div class="spark" style="margin-top: 6px;">
+      <div class="spark" style="margin-top: 4px; height: 22px;">
         <div class="spark-bar" for="{{ (j, h) in item.spark }}" style="height: {{h}}px;"></div>
       </div>
     </div>
 
     <text class="hint" if="{{!hasData}}">手机端还没有推送行情</text>
-    <text class="hint" if="{{hasData}}">下拉手环返回，数据随时刷新</text>
+    <text class="hint" if="{{hasData}}">{{footer}}</text>
   </div>
 </template>
 
@@ -34,7 +41,12 @@ export default {
   private: {
     time: '--',
     items: [],
-    hasData: false
+    hasData: false,
+    statText: '--',
+    sortOn: false,
+    sortLabel: '按涨幅',
+    footer: '',
+    raw: []
   },
 
   onShow() {
@@ -42,7 +54,7 @@ export default {
     feed.init()
     feed.request('stock')
     this.unsubscribe = feed.subscribe(function (state) {
-      that.apply(state.stock)
+      that.apply(state)
     })
   },
 
@@ -53,26 +65,48 @@ export default {
     }
   },
 
-  apply(stock) {
-    if (!stock || !stock.items) {
+  apply(state) {
+    if (state.lastUpdate) {
+      this.footer = '更新于 ' + f.agoText(state.lastUpdate) + ' · 数据来自手机'
+    }
+    var stock = state.stock
+    if (!stock || !stock.items || !stock.items.length) {
       return
     }
-    this.hasData = stock.items.length > 0
+    this.hasData = true
     this.time = stock.time || f.clockText(stock.updatedAt)
+    this.raw = stock.items
+    var stat = f.upDownCount(stock.items)
+    this.statText = stat.text
+    this.render()
+  },
 
+  render() {
+    var list = this.raw.slice(0)
+    if (this.sortOn) {
+      list.sort(function (a, b) {
+        return Number(b.pct || 0) - Number(a.pct || 0)
+      })
+    }
     var rows = []
-    for (var i = 0; i < stock.items.length && i < 5; i++) {
-      var it = stock.items[i]
+    for (var i = 0; i < list.length && i < 5; i++) {
+      var it = list[i]
       rows.push({
         name: it.name || it.code,
         code: it.code || '',
         priceText: f.priceText(it.price, it.digits),
         pctText: f.signedPct(it.pct),
-        color: it.pct > 0 ? 'trend-up' : (it.pct < 0 ? 'trend-down' : 'trend-flat'),
-        spark: f.sparkBars(it.spark, 20)
+        color: f.trendClass(it.pct),
+        spark: f.sparkBars(it.spark, 18)
       })
     }
     this.items = rows
+  },
+
+  toggleSort() {
+    this.sortOn = !this.sortOn
+    this.sortLabel = this.sortOn ? '涨幅优先' : '按涨幅'
+    this.render()
   },
 
   goBack() {
@@ -82,7 +116,12 @@ export default {
 </script>
 
 <style>
-/* 手环 8 Pro 深色主题（336×480 基准） */
+/* 手环 8 Pro 深色主题（336×480 基准，AMOLED 黑底）
+
+   注意：Vela 的 <style> 不支持 @import，所以每个页面的样式块里留了一行占位注释，
+   构建前用 `node tools/inline-style.js` 把本文件整段塞进去（占位注释会被替换掉）。
+   改配色只改这里，然后重跑那个脚本。
+*/
 
 .page {
   width: 100%;
@@ -91,12 +130,12 @@ export default {
   background-color: #0B0F14;
   padding-left: 12px;
   padding-right: 12px;
-  padding-top: 6px;
-  padding-bottom: 6px;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 .topbar {
-  height: 34px;
+  height: 32px;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
@@ -122,8 +161,8 @@ export default {
 .card {
   border-radius: 16px;
   background-color: #151C24;
-  padding: 10px;
-  margin-bottom: 8px;
+  padding: 9px;
+  margin-bottom: 7px;
   flex-direction: column;
 }
 
@@ -139,13 +178,13 @@ export default {
 }
 
 .value-big {
-  font-size: 26px;
+  font-size: 25px;
   color: #EAF0F6;
   font-weight: bold;
 }
 
 .value-mid {
-  font-size: 16px;
+  font-size: 15px;
   color: #EAF0F6;
 }
 
@@ -172,6 +211,11 @@ export default {
 .chip-on {
   color: #0B0F14;
   background-color: #6FD8C6;
+}
+
+.chip-off {
+  color: #5E6B79;
+  background-color: #141A21;
 }
 
 .divider {
@@ -223,5 +267,101 @@ export default {
   margin-right: 2px;
   border-radius: 1px;
   background-color: #33546C;
+}
+
+/* 24 小时碎片分布 */
+.hours {
+  height: 44px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.hour-col {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hour-bar {
+  width: 7px;
+  border-radius: 2px;
+  background-color: #33546C;
+}
+
+.hour-bar-hot {
+  background-color: #6FD8C6;
+}
+
+.axis {
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.axis-text {
+  font-size: 9px;
+  color: #4C5866;
+}
+
+/* 待接入的组件行 */
+.row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.row-main {
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+}
+
+.row-title {
+  font-size: 13px;
+  color: #C8D3DE;
+}
+
+.row-desc {
+  font-size: 9px;
+  color: #5E6B79;
+  margin-top: 1px;
+}
+
+.btn {
+  height: 34px;
+  border-radius: 12px;
+  background-color: #1F2833;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-text {
+  font-size: 12px;
+  color: #9AA6B2;
+}
+
+.btn-primary {
+  background-color: #1B3A36;
+}
+
+/* Vela 不支持后代选择器，强调文字单独给一个 class */
+.btn-text-strong {
+  font-size: 12px;
+  color: #6FD8C6;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background-color: #33C48D;
+  margin-right: 4px;
+}
+
+.status-dot-off {
+  background-color: #5E6B79;
 }
 </style>

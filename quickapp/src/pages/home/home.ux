@@ -1,8 +1,14 @@
 <template>
   <div class="page">
     <div class="topbar">
-      <text class="title">腕上速览</text>
-      <text class="{{connected ? 'chip chip-on' : 'chip'}}">{{connected ? '已连接' : '等手机'}}</text>
+      <div class="cell">
+        <text class="value-big">{{clock}}</text>
+        <text class="subtitle">{{today}}</text>
+      </div>
+      <div class="card-row">
+        <div class="{{connected ? 'status-dot' : 'status-dot status-dot-off'}}"></div>
+        <text class="subtitle">{{connected ? '手机在线' : '等手机'}}</text>
+      </div>
     </div>
 
     <div class="card" onclick="openFocus">
@@ -10,11 +16,11 @@
         <text class="label">碎片时间</text>
         <text class="subtitle">{{focusDate}}</text>
       </div>
-      <div class="card-row" style="margin-top: 4px;">
+      <div class="card-row" style="margin-top: 2px;">
         <text class="value-big">{{focusTotal}}</text>
         <text class="chip">{{focusFragments}}</text>
       </div>
-      <div class="card-row" style="margin-top: 6px;">
+      <div class="card-row" style="margin-top: 4px;">
         <text class="label">{{focusTop}}</text>
         <text class="back">详情 ›</text>
       </div>
@@ -25,42 +31,91 @@
         <text class="label">股票</text>
         <text class="subtitle">{{stockTime}}</text>
       </div>
-      <div class="card-row" style="margin-top: 4px;">
-        <text class="value-big">{{stockName}}</text>
-        <text class="{{stockColor}}">{{stockPct}}</text>
+      <div class="card-row" style="margin-top: 2px;">
+        <text class="value-mid" style="width: 120px;">{{stockName}}</text>
+        <text class="value-mid {{stockColor}}" style="flex: 1; text-align: right;">{{stockPct}}</text>
       </div>
-      <div class="card-row" style="margin-top: 6px;">
+      <div class="card-row" style="margin-top: 2px;">
         <text class="label">{{stockPrice}}</text>
         <text class="back">全部 ›</text>
       </div>
     </div>
 
-    <text class="hint">{{hint}}</text>
+    <div class="card" onclick="openSchedule">
+      <div class="card-row">
+        <text class="label">日程</text>
+        <text class="subtitle">{{scheduleCount}}</text>
+      </div>
+      <div class="card-row" style="margin-top: 2px;">
+        <text class="value-mid" style="flex: 1; font-size: 14px;">{{nextTitle}}</text>
+        <text class="chip">{{nextWhen}}</text>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-row">
+        <text class="label">还能搬上来的组件</text>
+        <text class="subtitle">{{pendingCount}} 个</text>
+      </div>
+      <div class="row" for="{{ (i, item) in pending }}">
+        <div class="row-main">
+          <text class="row-title">{{item.title}}</text>
+          <text class="row-desc">{{item.desc}}</text>
+        </div>
+        <text class="{{item.badgeClass}}">{{item.badge}}</text>
+      </div>
+    </div>
+
+    <div class="card-row" style="margin-top: 2px;">
+      <div class="btn btn-primary" style="width: 126px;" onclick="refresh">
+        <text class="btn-text-strong">刷新数据</text>
+      </div>
+      <div class="btn" style="width: 126px;" onclick="openAbout">
+        <text class="btn-text">关于</text>
+      </div>
+    </div>
+    <text class="hint" style="margin-top: 4px;">{{footerHint}}</text>
   </div>
 </template>
 
 <script>
 import feed from '../../common/scripts/feed.js'
 import router from '@system.router'
+import prompt from '@system.prompt'
 import f from '../../common/scripts/format.js'
+import w from '../../common/scripts/widgets.js'
 
 export default {
   private: {
+    clock: '--:--',
+    today: '',
     connected: false,
     focusDate: '--',
     focusTotal: '--',
     focusFragments: '--',
-    focusTop: '手机端还没同步',
+    focusTop: '手机端还没推送',
     stockTime: '--',
     stockName: '--',
     stockPct: '--',
     stockPrice: '--',
     stockColor: 'trend-flat',
-    hint: '手机端打开「腕上速览」即可同步'
+    scheduleCount: '--',
+    nextTitle: '今天没有安排',
+    nextWhen: '空闲',
+    scheduleItems: [],
+    pending: [],
+    pendingCount: 0,
+    footerHint: '手机端打开「腕上速览」即可同步'
   },
 
   onInit() {
-    this.unsubscribe = null
+    this.pending = w.pendingWidgets()
+    this.pendingCount = this.pending.length
+    this.tick()
+    var that = this
+    this.timer = setInterval(function () {
+      that.tick()
+    }, 30000)
   },
 
   onShow() {
@@ -79,6 +134,34 @@ export default {
     }
   },
 
+  onDestroy() {
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+  },
+
+  // 只刷新表头时间和日程倒计时，避免整页重排
+  tick() {
+    this.clock = f.clockText(Date.now())
+    this.today = f.dayText()
+    this.refreshNext()
+  },
+
+  refreshNext() {
+    if (!this.scheduleItems.length) {
+      return
+    }
+    var picked = f.splitSchedule(this.scheduleItems)
+    if (!picked.next) {
+      this.nextTitle = '今天没有安排'
+      this.nextWhen = '空闲'
+      return
+    }
+    this.nextTitle = picked.next.title || '未命名'
+    this.nextWhen = f.countdownText(Number(picked.next.start || 0))
+  },
+
   apply(state) {
     this.connected = !!state.connected
 
@@ -88,7 +171,7 @@ export default {
       this.focusTotal = f.minutesToText(focus.totalMinutes || 0)
       this.focusFragments = (focus.fragments || 0) + ' 段'
       var top = focus.topApps && focus.topApps.length ? focus.topApps[0] : null
-      this.focusTop = top ? (top.name + ' ' + f.minutesToShort(top.minutes)) : '今天还没碎片消耗'
+      this.focusTop = top ? top.name + ' ' + f.minutesToShort(top.minutes) : '今天还没被切碎'
     }
 
     var stock = state.stock
@@ -96,14 +179,32 @@ export default {
       var first = stock.items[0]
       this.stockName = first.name || first.code
       this.stockPct = f.signedPct(first.pct)
-      this.stockColor = first.pct > 0 ? 'trend-up' : (first.pct < 0 ? 'trend-down' : 'trend-flat')
+      this.stockColor = f.trendClass(first.pct)
       this.stockPrice = f.priceText(first.price, first.digits) + '  ' + (first.code || '')
       this.stockTime = stock.time || f.clockText(stock.updatedAt)
     }
 
-    if (state.connected) {
-      this.hint = '数据由手机实时推送'
+    if (state.lastUpdate) {
+      this.footerHint = '最后同步 ' + f.agoText(state.lastUpdate) + ' · 数据由手机推送'
+    } else if (state.offline) {
+      this.footerHint = '通道未建立：先确认手机端已打开并完成绑定'
     }
+
+    var sch = state.schedule
+    if (sch && sch.items) {
+      this.scheduleItems = sch.items
+      this.scheduleCount = sch.items.length + ' 条'
+      this.refreshNext()
+    }
+  },
+
+  refresh() {
+    var ok = feed.request('all', true)
+    prompt.showToast({
+      message: ok ? '已请求手机推送' : '通道还没连上',
+      duration: 1500
+    })
+    this.tick()
   },
 
   openFocus() {
@@ -112,12 +213,25 @@ export default {
 
   openStock() {
     router.push({ uri: '/pages/stock' })
+  },
+
+  openSchedule() {
+    router.push({ uri: '/pages/schedule' })
+  },
+
+  openAbout() {
+    router.push({ uri: '/pages/about' })
   }
 }
 </script>
 
 <style>
-/* 手环 8 Pro 深色主题（336×480 基准） */
+/* 手环 8 Pro 深色主题（336×480 基准，AMOLED 黑底）
+
+   注意：Vela 的 <style> 不支持 @import，所以每个页面的样式块里留了一行占位注释，
+   构建前用 `node tools/inline-style.js` 把本文件整段塞进去（占位注释会被替换掉）。
+   改配色只改这里，然后重跑那个脚本。
+*/
 
 .page {
   width: 100%;
@@ -126,12 +240,12 @@ export default {
   background-color: #0B0F14;
   padding-left: 12px;
   padding-right: 12px;
-  padding-top: 6px;
-  padding-bottom: 6px;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 .topbar {
-  height: 34px;
+  height: 32px;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
@@ -157,8 +271,8 @@ export default {
 .card {
   border-radius: 16px;
   background-color: #151C24;
-  padding: 10px;
-  margin-bottom: 8px;
+  padding: 9px;
+  margin-bottom: 7px;
   flex-direction: column;
 }
 
@@ -174,13 +288,13 @@ export default {
 }
 
 .value-big {
-  font-size: 26px;
+  font-size: 25px;
   color: #EAF0F6;
   font-weight: bold;
 }
 
 .value-mid {
-  font-size: 16px;
+  font-size: 15px;
   color: #EAF0F6;
 }
 
@@ -207,6 +321,11 @@ export default {
 .chip-on {
   color: #0B0F14;
   background-color: #6FD8C6;
+}
+
+.chip-off {
+  color: #5E6B79;
+  background-color: #141A21;
 }
 
 .divider {
@@ -258,5 +377,101 @@ export default {
   margin-right: 2px;
   border-radius: 1px;
   background-color: #33546C;
+}
+
+/* 24 小时碎片分布 */
+.hours {
+  height: 44px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.hour-col {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hour-bar {
+  width: 7px;
+  border-radius: 2px;
+  background-color: #33546C;
+}
+
+.hour-bar-hot {
+  background-color: #6FD8C6;
+}
+
+.axis {
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.axis-text {
+  font-size: 9px;
+  color: #4C5866;
+}
+
+/* 待接入的组件行 */
+.row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.row-main {
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+}
+
+.row-title {
+  font-size: 13px;
+  color: #C8D3DE;
+}
+
+.row-desc {
+  font-size: 9px;
+  color: #5E6B79;
+  margin-top: 1px;
+}
+
+.btn {
+  height: 34px;
+  border-radius: 12px;
+  background-color: #1F2833;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-text {
+  font-size: 12px;
+  color: #9AA6B2;
+}
+
+.btn-primary {
+  background-color: #1B3A36;
+}
+
+/* Vela 不支持后代选择器，强调文字单独给一个 class */
+.btn-text-strong {
+  font-size: 12px;
+  color: #6FD8C6;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background-color: #33C48D;
+  margin-right: 4px;
+}
+
+.status-dot-off {
+  background-color: #5E6B79;
 }
 </style>

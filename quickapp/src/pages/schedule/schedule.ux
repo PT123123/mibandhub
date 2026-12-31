@@ -1,0 +1,383 @@
+<template>
+  <div class="page">
+    <div class="topbar">
+      <text class="back" onclick="goBack">‹ 返回</text>
+      <text class="title">日程</text>
+      <text class="subtitle">{{date}}</text>
+    </div>
+
+    <div class="card">
+      <div class="card-row">
+        <text class="label">下一件事</text>
+        <text class="{{nextChipClass}}">{{nextChip}}</text>
+      </div>
+      <text class="value-mid" style="margin-top: 4px; font-size: 17px;">{{nextTitle}}</text>
+      <text class="subtitle" style="margin-top: 2px;">{{nextTime}}</text>
+    </div>
+
+    <div class="card">
+      <div class="card-row">
+        <text class="label">接下来</text>
+        <text class="subtitle">{{restHint}}</text>
+      </div>
+      <div class="divider"></div>
+      <div class="card-row" style="margin-bottom: 6px;" for="{{ (i, item) in rest }}">
+        <text class="label" style="width: 62px;">{{item.timeText}}</text>
+        <text class="value-mid" style="flex: 1; font-size: 13px;">{{item.title}}</text>
+      </div>
+      <text class="hint" if="{{!hasRest}}">{{emptyRest}}</text>
+    </div>
+
+    <text class="hint">{{footer}}</text>
+  </div>
+</template>
+
+<script>
+import feed from '../../common/scripts/feed.js'
+import router from '@system.router'
+import f from '../../common/scripts/format.js'
+
+export default {
+  private: {
+    date: '',
+    nextTitle: '今天没有安排',
+    nextTime: '手机端推送后显示具体时间',
+    nextChip: '空闲',
+    nextChipClass: 'chip',
+    rest: [],
+    hasRest: false,
+    restHint: '',
+    emptyRest: '接下来是空的',
+    footer: '数据由手机推送',
+    items: []
+  },
+
+  onInit() {
+    this.date = f.dayText()
+    var that = this
+    // 倒计时每分钟刷新一次，靠本地时钟就行
+    this.timer = setInterval(function () {
+      that.applyNext()
+    }, 60000)
+  },
+
+  onShow() {
+    var that = this
+    feed.init()
+    feed.request('schedule')
+    this.unsubscribe = feed.subscribe(function (state) {
+      that.apply(state)
+    })
+  },
+
+  onHide() {
+    if (this.unsubscribe) {
+      this.unsubscribe()
+      this.unsubscribe = null
+    }
+  },
+
+  onDestroy() {
+    if (this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
+    }
+  },
+
+  apply(state) {
+    if (state.lastUpdate) {
+      this.footer = '更新于 ' + f.agoText(state.lastUpdate)
+    }
+    var sch = state.schedule
+    if (!sch || !sch.items) {
+      return
+    }
+    this.items = sch.items
+    this.applyNext()
+  },
+
+  applyNext() {
+    var picked = f.splitSchedule(this.items)
+    if (!picked.next) {
+      this.nextTitle = '今天没有安排'
+      this.nextTime = '手环上就能看出来，挺好'
+      this.nextChip = '空闲'
+      this.nextChipClass = 'chip'
+      this.rest = []
+      this.hasRest = false
+      this.restHint = ''
+      return
+    }
+    this.nextTitle = picked.next.title || '未命名'
+    this.nextTime = f.itemTimeText(picked.next) + ' 开始'
+    this.nextChip = f.countdownText(Number(picked.next.start || 0))
+    this.nextChipClass = 'chip chip-on'
+
+    var rows = []
+    for (var i = 0; i < picked.rest.length; i++) {
+      rows.push({
+        timeText: f.itemTimeText(picked.rest[i]),
+        title: picked.rest[i].title || '未命名'
+      })
+    }
+    this.rest = rows
+    this.hasRest = rows.length > 0
+    this.restHint = picked.count + ' 条'
+  },
+
+  goBack() {
+    router.back()
+  }
+}
+</script>
+
+<style>
+/* 手环 8 Pro 深色主题（336×480 基准，AMOLED 黑底）
+
+   注意：Vela 的 <style> 不支持 @import，所以每个页面的样式块里留了一行占位注释，
+   构建前用 `node tools/inline-style.js` 把本文件整段塞进去（占位注释会被替换掉）。
+   改配色只改这里，然后重跑那个脚本。
+*/
+
+.page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  background-color: #0B0F14;
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.topbar {
+  height: 32px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 17px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.subtitle {
+  font-size: 11px;
+  color: #7A8794;
+}
+
+.back {
+  font-size: 13px;
+  color: #6FD8C6;
+  padding-right: 8px;
+}
+
+.card {
+  border-radius: 16px;
+  background-color: #151C24;
+  padding: 9px;
+  margin-bottom: 7px;
+  flex-direction: column;
+}
+
+.card-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.label {
+  font-size: 11px;
+  color: #7A8794;
+}
+
+.value-big {
+  font-size: 25px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.value-mid {
+  font-size: 15px;
+  color: #EAF0F6;
+}
+
+.trend-up {
+  color: #F2555A;
+}
+
+.trend-down {
+  color: #33C48D;
+}
+
+.trend-flat {
+  color: #8A93A0;
+}
+
+.chip {
+  border-radius: 8px;
+  padding: 2px 8px;
+  background-color: #1F2833;
+  font-size: 10px;
+  color: #9AA6B2;
+}
+
+.chip-on {
+  color: #0B0F14;
+  background-color: #6FD8C6;
+}
+
+.chip-off {
+  color: #5E6B79;
+  background-color: #141A21;
+}
+
+.divider {
+  height: 1px;
+  background-color: #222C37;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.cell {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.cell-center {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.hint {
+  font-size: 10px;
+  color: #5E6B79;
+  text-align: center;
+}
+
+.bar-bg {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #222C37;
+  flex: 1;
+}
+
+.bar-fg {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #6FD8C6;
+}
+
+.spark {
+  height: 30px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.spark-bar {
+  width: 4px;
+  margin-right: 2px;
+  border-radius: 1px;
+  background-color: #33546C;
+}
+
+/* 24 小时碎片分布 */
+.hours {
+  height: 44px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.hour-col {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hour-bar {
+  width: 7px;
+  border-radius: 2px;
+  background-color: #33546C;
+}
+
+.hour-bar-hot {
+  background-color: #6FD8C6;
+}
+
+.axis {
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.axis-text {
+  font-size: 9px;
+  color: #4C5866;
+}
+
+/* 待接入的组件行 */
+.row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.row-main {
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+}
+
+.row-title {
+  font-size: 13px;
+  color: #C8D3DE;
+}
+
+.row-desc {
+  font-size: 9px;
+  color: #5E6B79;
+  margin-top: 1px;
+}
+
+.btn {
+  height: 34px;
+  border-radius: 12px;
+  background-color: #1F2833;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-text {
+  font-size: 12px;
+  color: #9AA6B2;
+}
+
+.btn-primary {
+  background-color: #1B3A36;
+}
+
+/* Vela 不支持后代选择器，强调文字单独给一个 class */
+.btn-text-strong {
+  font-size: 12px;
+  color: #6FD8C6;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background-color: #33C48D;
+  margin-right: 4px;
+}
+
+.status-dot-off {
+  background-color: #5E6B79;
+}
+</style>

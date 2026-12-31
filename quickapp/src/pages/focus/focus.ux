@@ -7,22 +7,22 @@
     </div>
 
     <div class="card">
-      <text class="label">今日碎片总时长</text>
-      <div class="card-row" style="margin-top: 2px;">
-        <text class="value-big">{{total}}</text>
+      <div class="card-row">
+        <text class="label">今日碎片总时长</text>
         <text class="chip">{{fragments}} 段</text>
       </div>
+      <text class="value-big" style="margin-top: 2px;">{{total}}</text>
       <div class="divider"></div>
       <div class="card-row">
-        <div class="cell">
+        <div class="cell-center">
           <text class="label">最长专注</text>
           <text class="value-mid">{{longest}}</text>
         </div>
-        <div class="cell">
-          <text class="label">解锁次数</text>
+        <div class="cell-center">
+          <text class="label">解锁</text>
           <text class="value-mid">{{unlock}}</text>
         </div>
-        <div class="cell">
+        <div class="cell-center">
           <text class="label">平均段长</text>
           <text class="value-mid">{{avg}}</text>
         </div>
@@ -31,19 +31,41 @@
 
     <div class="card">
       <div class="card-row">
+        <text class="label">一天里怎么碎的</text>
+        <text class="subtitle">{{busiest}}</text>
+      </div>
+      <div class="hours" style="margin-top: 4px;">
+        <div class="hour-col" for="{{ (i, item) in hours }}">
+          <div class="{{item.cls}}" style="height: {{item.height}}px;"></div>
+        </div>
+      </div>
+      <div class="axis">
+        <text class="axis-text">0</text>
+        <text class="axis-text">6</text>
+        <text class="axis-text">12</text>
+        <text class="axis-text">18</text>
+        <text class="axis-text">24</text>
+      </div>
+      <text class="hint" if="{{!hasHours}}" style="margin-top: 4px;">手机端这版还没带小时分布</text>
+    </div>
+
+    <div class="card">
+      <div class="card-row">
         <text class="label">占用最多</text>
         <text class="subtitle">{{topHint}}</text>
       </div>
       <div class="divider"></div>
-      <div class="card-row" for="{{ (i, item) in topApps }}" style="margin-bottom: 6px;">
-        <text class="value-mid" style="width: 96px;">{{item.name}}</text>
+      <div class="card-row" style="margin-bottom: 5px;" for="{{ (i, item) in topApps }}">
+        <text class="value-mid" style="width: 88px; font-size: 13px;">{{item.name}}</text>
         <div class="bar-bg">
           <div class="bar-fg" style="{{item.barStyle}}"></div>
         </div>
-        <text class="label" style="width: 46px; text-align: right;">{{item.minutesText}}</text>
+        <text class="label" style="width: 42px; text-align: right;">{{item.minutesText}}</text>
       </div>
       <text class="hint" if="{{!hasData}}">手机端还没有推送数据</text>
     </div>
+
+    <text class="hint">{{footer}}</text>
   </div>
 </template>
 
@@ -60,9 +82,13 @@ export default {
     longest: '--',
     unlock: '--',
     avg: '--',
+    hours: [],
+    hasHours: false,
+    busiest: '',
     topApps: [],
     topHint: '',
-    hasData: false
+    hasData: false,
+    footer: '数据由手机推送，手环不联网'
   },
 
   onShow() {
@@ -70,7 +96,7 @@ export default {
     feed.init()
     feed.request('focus')
     this.unsubscribe = feed.subscribe(function (state) {
-      that.apply(state.focus)
+      that.apply(state)
     })
   },
 
@@ -81,7 +107,11 @@ export default {
     }
   },
 
-  apply(focus) {
+  apply(state) {
+    if (state.lastUpdate) {
+      this.footer = '更新于 ' + f.agoText(state.lastUpdate)
+    }
+    var focus = state.focus
     if (!focus) {
       return
     }
@@ -90,9 +120,16 @@ export default {
     this.total = f.minutesToText(focus.totalMinutes || 0)
     this.fragments = focus.fragments || 0
     this.longest = f.minutesToText(focus.longestMinutes || 0)
-    this.unlock = focus.unlockCount === undefined || focus.unlockCount === null ? '--' : focus.unlockCount + ' 次'
+    this.unlock = focus.unlockCount === undefined || focus.unlockCount === null
+      ? '--'
+      : focus.unlockCount + ' 次'
     var frags = focus.fragments || 0
     this.avg = frags > 0 ? f.minutesToShort((focus.totalMinutes || 0) / frags) : '--'
+
+    var bars = f.hourBars(focus.hours)
+    this.hours = bars
+    this.hasHours = bars.length > 0
+    this.busiest = f.busiestRange(focus.hours)
 
     var apps = focus.topApps || []
     var max = 0
@@ -112,7 +149,7 @@ export default {
       })
     }
     this.topApps = rows
-    this.topHint = rows.length ? '共 ' + apps.length + ' 个应用' : '--'
+    this.topHint = apps.length ? '共 ' + apps.length + ' 个应用' : '--'
   },
 
   goBack() {
@@ -122,7 +159,12 @@ export default {
 </script>
 
 <style>
-/* 手环 8 Pro 深色主题（336×480 基准） */
+/* 手环 8 Pro 深色主题（336×480 基准，AMOLED 黑底）
+
+   注意：Vela 的 <style> 不支持 @import，所以每个页面的样式块里留了一行占位注释，
+   构建前用 `node tools/inline-style.js` 把本文件整段塞进去（占位注释会被替换掉）。
+   改配色只改这里，然后重跑那个脚本。
+*/
 
 .page {
   width: 100%;
@@ -131,12 +173,12 @@ export default {
   background-color: #0B0F14;
   padding-left: 12px;
   padding-right: 12px;
-  padding-top: 6px;
-  padding-bottom: 6px;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 .topbar {
-  height: 34px;
+  height: 32px;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
@@ -162,8 +204,8 @@ export default {
 .card {
   border-radius: 16px;
   background-color: #151C24;
-  padding: 10px;
-  margin-bottom: 8px;
+  padding: 9px;
+  margin-bottom: 7px;
   flex-direction: column;
 }
 
@@ -179,13 +221,13 @@ export default {
 }
 
 .value-big {
-  font-size: 26px;
+  font-size: 25px;
   color: #EAF0F6;
   font-weight: bold;
 }
 
 .value-mid {
-  font-size: 16px;
+  font-size: 15px;
   color: #EAF0F6;
 }
 
@@ -212,6 +254,11 @@ export default {
 .chip-on {
   color: #0B0F14;
   background-color: #6FD8C6;
+}
+
+.chip-off {
+  color: #5E6B79;
+  background-color: #141A21;
 }
 
 .divider {
@@ -263,5 +310,101 @@ export default {
   margin-right: 2px;
   border-radius: 1px;
   background-color: #33546C;
+}
+
+/* 24 小时碎片分布 */
+.hours {
+  height: 44px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.hour-col {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hour-bar {
+  width: 7px;
+  border-radius: 2px;
+  background-color: #33546C;
+}
+
+.hour-bar-hot {
+  background-color: #6FD8C6;
+}
+
+.axis {
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.axis-text {
+  font-size: 9px;
+  color: #4C5866;
+}
+
+/* 待接入的组件行 */
+.row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.row-main {
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+}
+
+.row-title {
+  font-size: 13px;
+  color: #C8D3DE;
+}
+
+.row-desc {
+  font-size: 9px;
+  color: #5E6B79;
+  margin-top: 1px;
+}
+
+.btn {
+  height: 34px;
+  border-radius: 12px;
+  background-color: #1F2833;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-text {
+  font-size: 12px;
+  color: #9AA6B2;
+}
+
+.btn-primary {
+  background-color: #1B3A36;
+}
+
+/* Vela 不支持后代选择器，强调文字单独给一个 class */
+.btn-text-strong {
+  font-size: 12px;
+  color: #6FD8C6;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background-color: #33C48D;
+  margin-right: 4px;
+}
+
+.status-dot-off {
+  background-color: #5E6B79;
 }
 </style>

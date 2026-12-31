@@ -1,11 +1,12 @@
 {
   "type": "focus",
   "data": {
-    "date": "12-31",
+    "date": "01-01",
     "totalMinutes": 86,
     "fragments": 14,
     "longestMinutes": 21,
     "unlockCount": 57,
+    "hours": [0, 0, 0, 0, 0, 0, 0, 2, 5, 9, 4, 0, 0, 3, 8, 13, 11, 7, 6, 4, 2, 0, 0, 0],
     "topApps": [
       { "name": "微信", "minutes": 32 },
       { "name": "Chrome", "minutes": 18 },

@@ -6,12 +6,17 @@
  *       → 本文件（@system.interconnect）
  *       → 页面
  *
- * 消息协议（JSON）见 phone/PROTOCOL.md：
+ * 消息协议（JSON，v2）见 phone/PROTOCOL.md：
  *   { "type": "focus", "data": { ... } }   碎片时间快照
  *   { "type": "stock", "data": { ... } }   股票快照
  *   { "type": "full",  "focus": {...}, "stock": {...} }
  *   { "type": "hello" }                    手机端上线握手
  *   { "type": "pull",  "what": "all" }     手环端请求（本文件发出）
+ *
+ * 设计取舍：
+ *   - 手环永远不联网，只负责渲染；手机推什么就显示什么。
+ *   - 每次收到数据先落 storage，冷启动/断连也能亮出上一次的样子。
+ *   - pull 做 3 秒节流，避免手指多点把手机端刷爆。
  */
 
 import interconnect from '@system.interconnect'
@@ -19,16 +24,26 @@ import storage from '@system.storage'
 
 var KEY_FOCUS = 'feed.focus'
 var KEY_STOCK = 'feed.stock'
+var KEY_SCHEDULE = 'feed.schedule'
+
+var PULL_THROTTLE = 3000
 
 var listeners = []
 var conn = null
 var inited = false
+var lastPullAt = 0
+var pendingWhat = ''
 
 var state = {
   connected: false,
   focus: null,
   stock: null,
-  lastUpdate: 0
+  schedule: null,
+  focusAt: 0,
+  stockAt: 0,
+  scheduleAt: 0,
+  lastUpdate: 0,
+  offline: false
 }
 
 function emit() {
@@ -117,28 +132,46 @@ function handleMessage(payload) {
     return
   }
 
+  var now = Date.now()
+
   if (msg.type === 'focus' && msg.data) {
     state.focus = msg.data
+    state.focusAt = now
     persist(KEY_FOCUS, msg.data)
   } else if (msg.type === 'stock' && msg.data) {
     state.stock = msg.data
+    state.stockAt = now
     persist(KEY_STOCK, msg.data)
+  } else if (msg.type === 'schedule' && msg.data) {
+    state.schedule = msg.data
+    state.scheduleAt = now
+    persist(KEY_SCHEDULE, msg.data)
   } else if (msg.type === 'full') {
     if (msg.focus) {
       state.focus = msg.focus
+      state.focusAt = now
       persist(KEY_FOCUS, msg.focus)
     }
     if (msg.stock) {
       state.stock = msg.stock
+      state.stockAt = now
       persist(KEY_STOCK, msg.stock)
+    }
+    if (msg.schedule) {
+      state.schedule = msg.schedule
+      state.scheduleAt = now
+      persist(KEY_SCHEDULE, msg.schedule)
     }
   } else if (msg.type === 'hello') {
     state.connected = true
+    state.offline = false
   } else {
     return
   }
 
-  state.lastUpdate = Date.now()
+  state.connected = true
+  state.offline = false
+  state.lastUpdate = now
   emit()
 }
 
@@ -151,16 +184,25 @@ var api = {
     }
     inited = true
 
-    // 先用本地缓存把界面点亮，避免“空手环”
+    // 先用本地缓存把界面点亮，避免「空手环」
     restore(KEY_FOCUS, function (v) {
       if (v && !state.focus) {
         state.focus = v
+        state.focusAt = v.receivedAt || 0
         emit()
       }
     })
     restore(KEY_STOCK, function (v) {
       if (v && !state.stock) {
         state.stock = v
+        state.stockAt = v.receivedAt || 0
+        emit()
+      }
+    })
+    restore(KEY_SCHEDULE, function (v) {
+      if (v && !state.schedule) {
+        state.schedule = v
+        state.scheduleAt = v.receivedAt || 0
         emit()
       }
     })
@@ -173,15 +215,18 @@ var api = {
       }
       conn.onopen = function () {
         state.connected = true
+        state.offline = false
         emit()
       }
       conn.onclose = function () {
         state.connected = false
+        state.offline = true
         emit()
       }
     } catch (e) {
       console.log('interconnect unavailable: ' + e)
       conn = null
+      state.offline = true
     }
   },
 
@@ -189,6 +234,7 @@ var api = {
     listeners = []
     inited = false
     conn = null
+    lastPullAt = 0
   },
 
   subscribe: function (fn) {
@@ -202,22 +248,41 @@ var api = {
     }
   },
 
-  // 向手机端要一次全量数据
-  request: function (what) {
+  /**
+   * 向手机端要一次数据。
+   * @param what 'all' | 'focus' | 'stock'
+   * @param force 跳过 3 秒节流（用户主动点刷新时用）
+   * @return true 表示这次真的发出去了
+   */
+  request: function (what, force) {
+    var now = Date.now()
+    if (!force && now - lastPullAt < PULL_THROTTLE) {
+      return false
+    }
     if (!conn) {
       return false
     }
+    lastPullAt = now
+    pendingWhat = what || 'all'
     try {
       conn.send({
         type: 'pull',
-        what: what || 'all',
-        ts: Date.now()
+        what: pendingWhat,
+        ts: now
       })
       return true
     } catch (e) {
       console.log('send failed: ' + e)
       return false
     }
+  },
+
+  // 页面用：当前数据是不是「旧的」（超过 2 小时没更新）
+  stale: function () {
+    if (!state.lastUpdate) {
+      return true
+    }
+    return Date.now() - state.lastUpdate > 2 * 60 * 60 * 1000
   }
 }
 
