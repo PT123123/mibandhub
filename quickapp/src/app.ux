@@ -1,0 +1,26 @@
+<script>
+import feed from './common/scripts/feed.js'
+
+export default {
+  data: {
+    theme: 'dark'
+  },
+  onCreate() {
+    // 全局只建一次 interconnect 连接，页面只订阅数据变化
+    feed.init()
+    console.log('wrist-feed app created')
+  },
+  onDestroy() {
+    feed.destroy()
+  }
+}
+</script>
+
+<style>
+.app {
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background-color: #0B0F14;
+}
+</style>

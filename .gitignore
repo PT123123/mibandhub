@@ -41,3 +41,19 @@ captures/
 # 会话工作目录（与 flowtary / capswriter 保持一致：不进库）
 .workbuddy/
 .zcode/
+
+# 表盘设计工作台：依赖与解包参考不进库
+watchface/node_modules/
+watchface/refs/digital-codex/
+watchface/refs/inspected/
+watchface/output/*.bin
+
+# ---- 手环快应用（quickapp）----
+quickapp/node_modules/
+quickapp/build/
+quickapp/dist/
+quickapp/.temp_quickapp/
+# sign/ 里是由 keystore 导出的私钥与证书，绝不入仓
+quickapp/sign/
+*.pem
+tmp_sign/

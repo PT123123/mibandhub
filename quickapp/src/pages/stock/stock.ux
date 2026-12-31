@@ -1,0 +1,227 @@
+<template>
+  <div class="page">
+    <div class="topbar">
+      <text class="back" onclick="goBack">‹ 返回</text>
+      <text class="title">股票</text>
+      <text class="subtitle">{{time}}</text>
+    </div>
+
+    <div class="card" for="{{ (i, item) in items }}" style="margin-bottom: 6px;">
+      <div class="card-row">
+        <text class="value-mid" style="width: 120px;">{{item.name}}</text>
+        <text class="label">{{item.code}}</text>
+      </div>
+      <div class="card-row" style="margin-top: 2px;">
+        <text class="value-big" style="width: 120px;">{{item.priceText}}</text>
+        <text class="{{item.color}}" style="width: 92px; text-align: right;">{{item.pctText}}</text>
+      </div>
+      <div class="spark" style="margin-top: 6px;">
+        <div class="spark-bar" for="{{ (j, h) in item.spark }}" style="height: {{h}}px;"></div>
+      </div>
+    </div>
+
+    <text class="hint" if="{{!hasData}}">手机端还没有推送行情</text>
+    <text class="hint" if="{{hasData}}">下拉手环返回，数据随时刷新</text>
+  </div>
+</template>
+
+<script>
+import feed from '../../common/scripts/feed.js'
+import router from '@system.router'
+import f from '../../common/scripts/format.js'
+
+export default {
+  private: {
+    time: '--',
+    items: [],
+    hasData: false
+  },
+
+  onShow() {
+    var that = this
+    feed.init()
+    feed.request('stock')
+    this.unsubscribe = feed.subscribe(function (state) {
+      that.apply(state.stock)
+    })
+  },
+
+  onHide() {
+    if (this.unsubscribe) {
+      this.unsubscribe()
+      this.unsubscribe = null
+    }
+  },
+
+  apply(stock) {
+    if (!stock || !stock.items) {
+      return
+    }
+    this.hasData = stock.items.length > 0
+    this.time = stock.time || f.clockText(stock.updatedAt)
+
+    var rows = []
+    for (var i = 0; i < stock.items.length && i < 5; i++) {
+      var it = stock.items[i]
+      rows.push({
+        name: it.name || it.code,
+        code: it.code || '',
+        priceText: f.priceText(it.price, it.digits),
+        pctText: f.signedPct(it.pct),
+        color: it.pct > 0 ? 'trend-up' : (it.pct < 0 ? 'trend-down' : 'trend-flat'),
+        spark: f.sparkBars(it.spark, 20)
+      })
+    }
+    this.items = rows
+  },
+
+  goBack() {
+    router.back()
+  }
+}
+</script>
+
+<style>
+/* 手环 8 Pro 深色主题（336×480 基准） */
+
+.page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  background-color: #0B0F14;
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.topbar {
+  height: 34px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 17px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.subtitle {
+  font-size: 11px;
+  color: #7A8794;
+}
+
+.back {
+  font-size: 13px;
+  color: #6FD8C6;
+  padding-right: 8px;
+}
+
+.card {
+  border-radius: 16px;
+  background-color: #151C24;
+  padding: 10px;
+  margin-bottom: 8px;
+  flex-direction: column;
+}
+
+.card-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.label {
+  font-size: 11px;
+  color: #7A8794;
+}
+
+.value-big {
+  font-size: 26px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.value-mid {
+  font-size: 16px;
+  color: #EAF0F6;
+}
+
+.trend-up {
+  color: #F2555A;
+}
+
+.trend-down {
+  color: #33C48D;
+}
+
+.trend-flat {
+  color: #8A93A0;
+}
+
+.chip {
+  border-radius: 8px;
+  padding: 2px 8px;
+  background-color: #1F2833;
+  font-size: 10px;
+  color: #9AA6B2;
+}
+
+.chip-on {
+  color: #0B0F14;
+  background-color: #6FD8C6;
+}
+
+.divider {
+  height: 1px;
+  background-color: #222C37;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.cell {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.cell-center {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.hint {
+  font-size: 10px;
+  color: #5E6B79;
+  text-align: center;
+}
+
+.bar-bg {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #222C37;
+  flex: 1;
+}
+
+.bar-fg {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #6FD8C6;
+}
+
+.spark {
+  height: 30px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.spark-bar {
+  width: 4px;
+  margin-right: 2px;
+  border-radius: 1px;
+  background-color: #33546C;
+}
+</style>

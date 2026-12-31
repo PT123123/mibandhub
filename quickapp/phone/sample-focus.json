@@ -1,0 +1,16 @@
+{
+  "type": "focus",
+  "data": {
+    "date": "12-31",
+    "totalMinutes": 86,
+    "fragments": 14,
+    "longestMinutes": 21,
+    "unlockCount": 57,
+    "topApps": [
+      { "name": "微信", "minutes": 32 },
+      { "name": "Chrome", "minutes": 18 },
+      { "name": "小红书", "minutes": 11 },
+      { "name": "Termux", "minutes": 6 }
+    ]
+  }
+}

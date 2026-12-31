@@ -1,0 +1,262 @@
+<template>
+  <div class="page">
+    <div class="topbar">
+      <text class="title">腕上速览</text>
+      <text class="{{connected ? 'chip chip-on' : 'chip'}}">{{connected ? '已连接' : '等手机'}}</text>
+    </div>
+
+    <div class="card" onclick="openFocus">
+      <div class="card-row">
+        <text class="label">碎片时间</text>
+        <text class="subtitle">{{focusDate}}</text>
+      </div>
+      <div class="card-row" style="margin-top: 4px;">
+        <text class="value-big">{{focusTotal}}</text>
+        <text class="chip">{{focusFragments}}</text>
+      </div>
+      <div class="card-row" style="margin-top: 6px;">
+        <text class="label">{{focusTop}}</text>
+        <text class="back">详情 ›</text>
+      </div>
+    </div>
+
+    <div class="card" onclick="openStock">
+      <div class="card-row">
+        <text class="label">股票</text>
+        <text class="subtitle">{{stockTime}}</text>
+      </div>
+      <div class="card-row" style="margin-top: 4px;">
+        <text class="value-big">{{stockName}}</text>
+        <text class="{{stockColor}}">{{stockPct}}</text>
+      </div>
+      <div class="card-row" style="margin-top: 6px;">
+        <text class="label">{{stockPrice}}</text>
+        <text class="back">全部 ›</text>
+      </div>
+    </div>
+
+    <text class="hint">{{hint}}</text>
+  </div>
+</template>
+
+<script>
+import feed from '../../common/scripts/feed.js'
+import router from '@system.router'
+import f from '../../common/scripts/format.js'
+
+export default {
+  private: {
+    connected: false,
+    focusDate: '--',
+    focusTotal: '--',
+    focusFragments: '--',
+    focusTop: '手机端还没同步',
+    stockTime: '--',
+    stockName: '--',
+    stockPct: '--',
+    stockPrice: '--',
+    stockColor: 'trend-flat',
+    hint: '手机端打开「腕上速览」即可同步'
+  },
+
+  onInit() {
+    this.unsubscribe = null
+  },
+
+  onShow() {
+    var that = this
+    feed.init()
+    feed.request('all')
+    this.unsubscribe = feed.subscribe(function (state) {
+      that.apply(state)
+    })
+  },
+
+  onHide() {
+    if (this.unsubscribe) {
+      this.unsubscribe()
+      this.unsubscribe = null
+    }
+  },
+
+  apply(state) {
+    this.connected = !!state.connected
+
+    var focus = state.focus
+    if (focus) {
+      this.focusDate = focus.date || '今天'
+      this.focusTotal = f.minutesToText(focus.totalMinutes || 0)
+      this.focusFragments = (focus.fragments || 0) + ' 段'
+      var top = focus.topApps && focus.topApps.length ? focus.topApps[0] : null
+      this.focusTop = top ? (top.name + ' ' + f.minutesToShort(top.minutes)) : '今天还没碎片消耗'
+    }
+
+    var stock = state.stock
+    if (stock && stock.items && stock.items.length) {
+      var first = stock.items[0]
+      this.stockName = first.name || first.code
+      this.stockPct = f.signedPct(first.pct)
+      this.stockColor = first.pct > 0 ? 'trend-up' : (first.pct < 0 ? 'trend-down' : 'trend-flat')
+      this.stockPrice = f.priceText(first.price, first.digits) + '  ' + (first.code || '')
+      this.stockTime = stock.time || f.clockText(stock.updatedAt)
+    }
+
+    if (state.connected) {
+      this.hint = '数据由手机实时推送'
+    }
+  },
+
+  openFocus() {
+    router.push({ uri: '/pages/focus' })
+  },
+
+  openStock() {
+    router.push({ uri: '/pages/stock' })
+  }
+}
+</script>
+
+<style>
+/* 手环 8 Pro 深色主题（336×480 基准） */
+
+.page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  background-color: #0B0F14;
+  padding-left: 12px;
+  padding-right: 12px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.topbar {
+  height: 34px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 17px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.subtitle {
+  font-size: 11px;
+  color: #7A8794;
+}
+
+.back {
+  font-size: 13px;
+  color: #6FD8C6;
+  padding-right: 8px;
+}
+
+.card {
+  border-radius: 16px;
+  background-color: #151C24;
+  padding: 10px;
+  margin-bottom: 8px;
+  flex-direction: column;
+}
+
+.card-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.label {
+  font-size: 11px;
+  color: #7A8794;
+}
+
+.value-big {
+  font-size: 26px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.value-mid {
+  font-size: 16px;
+  color: #EAF0F6;
+}
+
+.trend-up {
+  color: #F2555A;
+}
+
+.trend-down {
+  color: #33C48D;
+}
+
+.trend-flat {
+  color: #8A93A0;
+}
+
+.chip {
+  border-radius: 8px;
+  padding: 2px 8px;
+  background-color: #1F2833;
+  font-size: 10px;
+  color: #9AA6B2;
+}
+
+.chip-on {
+  color: #0B0F14;
+  background-color: #6FD8C6;
+}
+
+.divider {
+  height: 1px;
+  background-color: #222C37;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.cell {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.cell-center {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.hint {
+  font-size: 10px;
+  color: #5E6B79;
+  text-align: center;
+}
+
+.bar-bg {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #222C37;
+  flex: 1;
+}
+
+.bar-fg {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #6FD8C6;
+}
+
+.spark {
+  height: 30px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.spark-bar {
+  width: 4px;
+  margin-right: 2px;
+  border-radius: 1px;
+  background-color: #33546C;
+}
+</style>
