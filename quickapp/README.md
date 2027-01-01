@@ -107,3 +107,5 @@ openssl pkcs12 -in debug.p12 -clcerts -nokeys -out sign/certificate.pem
 
 见 `phone/README.md`。一句话：手机端算好数据 → `WatchFeedSender` 组包 → 穿戴 SDK 发出；
 手环 `feed.js` 收到即写 storage 并刷新页面，冷启动先显示上次缓存。
+
+后面还能加什么、按什么顺序加，见 [ROADMAP.md](ROADMAP.md)。
