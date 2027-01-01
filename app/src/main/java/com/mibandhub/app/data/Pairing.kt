@@ -19,7 +19,7 @@ object Pairing {
     /** AuthKey 是 16 字节 AES key，也就是 32 位十六进制。 */
     const val AUTH_KEY_HEX_LEN = 32
 
-    /** 用户没填名字时的默认值。 */
+    /** 用户没填名字时的默认值（小米手环 5，兼容旧调用方）。 */
     const val DEFAULT_NAME = "小米手环5"
 
     /** 具体到能照做的提示，直接摆给用户看。 */
@@ -55,8 +55,9 @@ object Pairing {
         return hex
     }
 
-    /** 名字留空就用默认型号名，不硬要求用户填。 */
-    fun normalizeName(raw: String): String = raw.trim().ifBlank { DEFAULT_NAME }
+    /** 名字留空就用所选型号的默认名，不硬要求用户填。 */
+    fun normalizeName(raw: String, kind: DeviceKind = DeviceKind.MI_BAND_5): String =
+        raw.trim().ifBlank { kind.defaultName }
 
     /** MAC 有什么问题；没问题返回 null。 */
     fun macProblem(raw: String): String? = when {

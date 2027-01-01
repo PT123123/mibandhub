@@ -55,6 +55,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mibandhub.app.data.HeartMeasureRecord
 import com.mibandhub.app.data.HeartRateSource
+import com.mibandhub.app.data.PairedDevice
+import com.mibandhub.app.data.deviceLabelFor
 import com.mibandhub.app.service.MeasurePhase
 import com.mibandhub.app.ui.components.CollapsibleSection
 import com.mibandhub.app.ui.components.FilterChipRow
@@ -79,8 +81,27 @@ import kotlin.math.roundToInt
 private val RECORD_RANGES = listOf(7, 30, 90, -1)
 private val RECORD_RANGE_LABELS = listOf("近7天", "近30天", "近90天", "全部")
 
-/** 历史 / 统计的来源筛选，和上面的时间范围叠加生效。 */
-private val SOURCE_FILTERS = listOf("全部来源", "手环", "手机闪光灯")
+/** 历史 / 统计的来源筛选，和上面的时间范围叠加生效。选项随设备动态生成。 */
+private fun buildSourceOptions(records: List<HeartMeasureRecord>, devices: List<PairedDevice>): List<Pair<String, String>> {
+    val bandIds = records.filter { it.source == HeartRateSource.BAND }.map { it.deviceId }.distinct()
+    return buildList {
+        add("all" to "全部来源")
+        devices.forEach { d ->
+            if (d.mac in bandIds || devices.size == 1) add("band:${d.mac}" to d.name)
+        }
+        bandIds.filter { id -> id.isNotEmpty() && devices.none { it.mac == id } }.forEach {
+            add("band:$it" to "已删除设备")
+        }
+        if (bandIds.any { it.isEmpty() }) add("band:" to "手环（历史数据）")
+        if (records.any { it.source == HeartRateSource.PHONE_PPG }) add("ppg" to "手机闪光灯")
+    }
+}
+
+/** 一条记录的来源文案：手环记录带上具体设备名。 */
+private fun sourceText(record: HeartMeasureRecord, devices: List<PairedDevice>): String = when (record.source) {
+    HeartRateSource.PHONE_PPG -> "手机闪光灯"
+    HeartRateSource.BAND -> if (record.deviceId.isBlank()) "手环（历史数据）" else deviceLabelFor(devices, record.deviceId)
+}
 
 /**
  * 心率页：真正的测量流程都交给 [HeartRateViewModel]（手环）和
@@ -99,6 +120,8 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
     val connection by vm.connectionState.collectAsStateWithLifecycle()
     val lastRecord by vm.lastRecord.collectAsStateWithLifecycle()
     val records by vm.records.collectAsStateWithLifecycle()
+    val devices by vm.devices.collectAsStateWithLifecycle()
+    val sourceOptions = remember(records, devices) { buildSourceOptions(records, devices) }
 
     // 测量方式 / 范围筛选 / 展开状态：纯界面状态
     var modeIndex by remember { mutableStateOf(0) } // 0 = 手环, 1 = 手机闪光灯
@@ -194,7 +217,7 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
                 // 大数字是「最近一次测量」，不管哪条路测的 —— 来源必须写清楚
                 lastRecord?.let { record ->
                     Spacer(Modifier.height(8.dp))
-                    SourceBadge(record.source)
+                    SourceBadge(sourceText(record, devices), record.source)
                 }
 
                 if (modeIndex == 0) {
@@ -304,7 +327,7 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
                 Spacer(Modifier.height(12.dp))
                 SectionCard(title = "测量明细", accent = PulseRed) {
                     KeyValueRow("读数", "${record.bpm} BPM", valueColor = PulseRed)
-                    KeyValueRow("来源", record.source.label, valueColor = sourceColor(record.source))
+                    KeyValueRow("来源", sourceText(record, devices), valueColor = sourceColor(record.source))
                     record.activity?.let { KeyValueRow("状态", it.label, valueColor = Mint) }
                     KeyValueRow("测量时刻", formatDateTime(record.finishedAtMillis))
                     KeyValueRow("耗时", formatSeconds(record.durationSec))
@@ -315,13 +338,18 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
             }
 
             val rangeDays = RECORD_RANGES[rangeIndex]
-            val filtered = remember(records, rangeDays, sourceIndex) {
+            val safeSourceIndex = sourceIndex.coerceIn(0, sourceOptions.lastIndex)
+            val sourceFilter = sourceOptions.getOrNull(safeSourceIndex)?.first ?: "all"
+            val filtered = remember(records, rangeDays, sourceFilter) {
                 val cutoff = System.currentTimeMillis() - rangeDays * 86_400_000L
                 records.filter { record ->
                     val inRange = rangeDays < 0 || record.finishedAtMillis >= cutoff
-                    val inSource = when (sourceIndex) {
-                        1 -> record.source == HeartRateSource.BAND
-                        2 -> record.source == HeartRateSource.PHONE_PPG
+                    val inSource = when {
+                        sourceFilter == "all" -> true
+                        sourceFilter == "ppg" -> record.source == HeartRateSource.PHONE_PPG
+                        sourceFilter == "band:" -> record.source == HeartRateSource.BAND && record.deviceId.isBlank()
+                        sourceFilter.startsWith("band:") ->
+                            record.source == HeartRateSource.BAND && record.deviceId == sourceFilter.removePrefix("band:")
                         else -> true
                     }
                     inRange && inSource
@@ -455,8 +483,8 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
                 )
                 Spacer(Modifier.height(8.dp))
                 FilterChipRow(
-                    options = SOURCE_FILTERS,
-                    selectedIndex = sourceIndex,
+                    options = sourceOptions.map { it.second },
+                    selectedIndex = sourceIndex.coerceIn(0, sourceOptions.lastIndex),
                     accent = StepBlue,
                     onSelect = {
                         sourceIndex = it
@@ -497,6 +525,7 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
                         dayRecords.forEachIndexed { index, record ->
                             RecordRow(
                                 record = record,
+                                deviceLabel = sourceText(record, devices),
                                 delta = deltaByTimestamp[record.finishedAtMillis],
                                 expanded = expandedRecordAt == record.finishedAtMillis,
                                 showDivider = index < dayRecords.lastIndex,
@@ -554,6 +583,7 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
 @Composable
 private fun RecordRow(
     record: HeartMeasureRecord,
+    deviceLabel: String,
     delta: Int?,
     expanded: Boolean,
     showDivider: Boolean,
@@ -582,7 +612,7 @@ private fun RecordRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.width(8.dp))
-                SourceBadge(record.source)
+                SourceBadge(deviceLabel, record.source)
             }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
@@ -607,7 +637,7 @@ private fun RecordRow(
         }
         AnimatedVisibility(visible = expanded) {
             Column(Modifier.padding(bottom = 8.dp)) {
-                KeyValueRow("来源", record.source.label, valueColor = sourceColor(record.source))
+                KeyValueRow("来源", deviceLabel, valueColor = sourceColor(record.source))
                 record.activity?.let { KeyValueRow("状态", it.label, valueColor = Mint) }
                 KeyValueRow("测量时刻", formatDateTime(record.finishedAtMillis))
                 KeyValueRow("耗时", formatSeconds(record.durationSec))
@@ -631,10 +661,10 @@ private fun RecordRow(
 
 /** 每条记录都带的来源标记 —— 合并展示时这是最关键的一眼信息。 */
 @Composable
-private fun SourceBadge(source: HeartRateSource) {
+private fun SourceBadge(label: String, source: HeartRateSource) {
     val color = sourceColor(source)
     Text(
-        source.label,
+        label,
         color = color,
         style = MaterialTheme.typography.labelSmall,
         modifier = Modifier

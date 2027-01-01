@@ -9,11 +9,13 @@ import android.media.AudioManager
 import android.os.Build
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
+import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.mibandhub.app.ble.ConnectionState
 import com.mibandhub.app.data.BandPrefs
+import com.mibandhub.app.link.LinkRole
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -65,6 +68,12 @@ class CallBridge private constructor(context: Context) {
 
         /** 手环来电页最多等这么久，用来等系统来电通知把联系人名字带上来。 */
         private const val CALLER_NAME_WAIT_MS = 450L
+
+        /** 没连手环时，这通来电的补发窗口 —— 超过这么久还没连上就不再补发（电话多半已结束/接起）。 */
+        private const val PENDING_ALERT_MAX_AGE_MS = 30_000L
+
+        /** 为补发来电页发起的连接超时（和通知转发同值）。 */
+        private const val CONNECT_FOR_CALL_TIMEOUT_MS = 35_000L
 
         /** 这些包名的通知即使没标 CATEGORY_CALL，也按第三方通话识别。 */
         private val VOIP_PACKAGES = setOf(
@@ -119,8 +128,8 @@ class CallBridge private constructor(context: Context) {
 
     private enum class Kind { PHONE, THIRD_PARTY, NOTIFICATION }
 
-    /** 来电从哪里来：系统电话、第三方通知、QQ 全屏来电（无障碍）、可操作通知。 */
-    private enum class Source { PHONE, NOTIFICATION, ACCESSIBILITY, NOTIFICATION_ACTION }
+    /** 来电从哪里来：系统电话、第三方通知、QQ 全屏来电（无障碍/使用情况兜底）、可操作通知。 */
+    private enum class Source { PHONE, NOTIFICATION, ACCESSIBILITY, USAGE, NOTIFICATION_ACTION }
 
     /** 可操作通知的投放结果。 */
     enum class OfferResult {
@@ -145,6 +154,8 @@ class CallBridge private constructor(context: Context) {
         val ringing: Boolean = true,
         /** 第三方通话是否连媒体流一起静音（QQ 铃声常走媒体流）。 */
         val muteMedia: Boolean = false,
+        /** 来电进入手环队列的时刻 —— 补发超过窗口就不再弹。 */
+        val startedAt: Long = System.currentTimeMillis(),
     )
 
     private val appContext = context.applicationContext
@@ -167,6 +178,9 @@ class CallBridge private constructor(context: Context) {
     private var phoneListening = false
     private var eventsJob: Job? = null
     private var alertJob: Job? = null
+
+    /** 「先连手环、连上再补发来电页」的任务；通话结束/被新来电顶掉时取消。 */
+    private var connectAlertJob: Job? = null
 
     /** 可操作通知的自动撤页计时。 */
     private var actionTimeoutJob: Job? = null
@@ -199,14 +213,19 @@ class CallBridge private constructor(context: Context) {
             }
         }
         registerPhoneListenerIfAllowed()
+        // 不开无障碍时的兜底：靠 UsageStats 看 QQ/微信有没有把来电界面拉到前台
+        CallUsageWatcher.start(appContext)
     }
 
     fun stop() {
         unregisterPhoneListener()
+        CallUsageWatcher.stop()
         eventsJob?.cancel()
         eventsJob = null
         alertJob?.cancel()
         alertJob = null
+        connectAlertJob?.cancel()
+        connectAlertJob = null
         actionTimeoutJob?.cancel()
         actionTimeoutJob = null
         restoreAudio()
@@ -547,12 +566,15 @@ class CallBridge private constructor(context: Context) {
     fun notifyAccessibilityCallStarted(label: String, reject: () -> Boolean) {
         scope.launch {
             val current = active
-            if (current != null && current.source != Source.NOTIFICATION_ACTION) {
+            if (current != null && current.source != Source.NOTIFICATION_ACTION &&
+                current.source != Source.USAGE
+            ) {
                 Log.d(TAG, "已有通话在手环上，忽略新的无障碍来电：$label")
                 return@launch
             }
-            // 真来电优先：可操作通知页直接让位
-            if (current?.source == Source.NOTIFICATION_ACTION) {
+            // 可操作通知页直接让位；UsageStats 的占位页也让位 ——
+            // 无障碍能拿到真名和拒接动作，信息更全，值得用新来电页替换。
+            if (current?.source == Source.NOTIFICATION_ACTION || current?.source == Source.USAGE) {
                 actionTimeoutJob?.cancel()
                 actionTimeoutJob = null
                 active = null
@@ -590,15 +612,96 @@ class CallBridge private constructor(context: Context) {
     }
 
     // ------------------------------------------------------------------
+    // 免无障碍兜底（CallUsageWatcher 调用）
+    // ------------------------------------------------------------------
+
+    /**
+     * 使用情况访问观察到 QQ/微信把来电界面拉到了前台。
+     *
+     * 只有「无障碍没识别到」时才会走到这里（CallUsageWatcher 自己让位）。
+     * 拿不到来电人名字，也点不到 QQ 的「拒绝」，所以只做一个占位来电页。
+     */
+    fun notifyUsageCallStarted(label: String) {
+        scope.launch {
+            val current = active
+            // 无障碍/通知已经先识别到真来电时，不要用占位名覆盖
+            if (current != null && current.source != Source.USAGE) {
+                Log.d(TAG, "已有通话在手环上，忽略 UsageStats 兜底来电：$label")
+                return@launch
+            }
+            if (!prefs.callThirdPartyEnabled.first()) return@launch
+            showAlert(
+                ActiveCall(
+                    kind = Kind.THIRD_PARTY,
+                    source = Source.USAGE,
+                    label = label,
+                    ringing = true,
+                    muteMedia = true,
+                ),
+            )
+            Log.d(TAG, "UsageStats 兜底来电 -> $label")
+        }
+    }
+
+    /** UsageStats 兜底来电结束（接通/拒接/取消/超时）。 */
+    fun notifyUsageCallEnded() {
+        if (active?.source == Source.USAGE) {
+            Log.d(TAG, "UsageStats 兜底来电结束")
+            clearCall()
+        }
+    }
+
+    // ------------------------------------------------------------------
     // 手环按键
     // ------------------------------------------------------------------
 
-    private suspend fun rejectActiveCall() {
+    /**
+     * 8 Pro 来电快捷回复（NotificationReply，type=7 subtype=13）：
+     * 给来电号码发短信，再拒接当前来电。返回短信是否已交给系统发出（用于回 ACK）。
+     */
+    fun handleBandQuickReply(number: String, message: String): Boolean {
+        val target = number.trim()
+        val text = message.trim()
+        if (target.isEmpty() || text.isEmpty()) {
+            Log.w(TAG, "手环快捷回复缺少号码或内容")
+            return false
+        }
+        if (!hasPermission(Manifest.permission.SEND_SMS)) {
+            Log.w(TAG, "手环快捷回复缺少 SEND_SMS 权限")
+            return false
+        }
+        val sent = try {
+            val sms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                appContext.getSystemService(SmsManager::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                SmsManager.getDefault()
+            }
+            if (sms == null) {
+                Log.w(TAG, "SmsManager 不可用")
+                false
+            } else {
+                val parts = sms.divideMessage(text)
+                sms.sendMultipartTextMessage(target, null, parts, null, null)
+                true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "发送快捷回复短信失败", e)
+            false
+        }
+        if (sent) {
+            Log.d(TAG, "手环快捷回复已发短信 -> $target")
+            scope.launch { rejectActiveCall(force = true) }
+        }
+        return sent
+    }
+
+    private suspend fun rejectActiveCall(force: Boolean = false) {
         val call = active ?: run {
             Log.d(TAG, "手环拒接：当前没有进行中的来电")
             return
         }
-        if (!prefs.callRejectEnabled.first()) {
+        if (!force && !prefs.callRejectEnabled.first()) {
             Log.d(TAG, "手环拒接已关闭，忽略")
             return
         }
@@ -608,6 +711,11 @@ class CallBridge private constructor(context: Context) {
             Source.NOTIFICATION -> sendRejectIntent(call.rejectIntent)
             Source.ACCESSIBILITY -> call.rejectAction?.invoke() ?: false
             Source.NOTIFICATION_ACTION -> rejectNotification(call)
+            // UsageStats 兜底只负责响铃提醒，没有读屏就点不到 QQ 的「拒绝」按钮
+            Source.USAGE -> {
+                Log.d(TAG, "免无障碍兜底来电没有可执行的拒接动作")
+                false
+            }
         }
         Log.d(TAG, "手环拒接 -> ${call.label}：${if (ok) "成功" else "失败"}")
         clearCall()
@@ -690,15 +798,67 @@ class CallBridge private constructor(context: Context) {
             return
         }
         if (session.connectionState.value != ConnectionState.Authenticated) {
-            Log.d(TAG, "手环未连接，跳过来电页：${call.label}")
+            // 手环没连着时不丢这通来电：主动连一次，连上后补发。
+            // 以前这里直接 return，来电页就永久丢了 —— 用户看到的现象是
+            // 「电话响的时候手环不提醒，等手环自己连上/接通后才补一声」。
+            // 同一通电话的「占位名 → 真名」更新不算新来电：active 已经换成新名字，
+            // 正在等待的连接继续，补发时读 active 的最新 label。
+            if (connectAlertJob?.isActive == true && previous?.startedAt == call.startedAt) {
+                return
+            }
+            Log.d(TAG, "手环未连接，先连接再补发来电页：${call.label}")
+            connectAlertJob?.cancel()
+            val key = call.startedAt
+            connectAlertJob = scope.launch {
+                if (!ensureConnectedForCall()) {
+                    Log.d(TAG, "来电页补发放弃：连接失败 / 没有配对信息（${call.label}）")
+                    return@launch
+                }
+                // 连接期间这通电话可能已经接起、挂断，或被新来电顶掉
+                val current = active
+                if (current == null || current.startedAt != key) return@launch
+                if (!prefs.callAlertEnabled.first()) return@launch
+                if (System.currentTimeMillis() - current.startedAt > PENDING_ALERT_MAX_AGE_MS) {
+                    Log.d(TAG, "来电页补发放弃：等待超过 ${PENDING_ALERT_MAX_AGE_MS / 1000} 秒（${current.label}）")
+                    return@launch
+                }
+                session.sendIncomingCall(current.label)
+                Log.d(TAG, "手环已连上，补发来电页：${current.label}")
+            }
             return
         }
+        connectAlertJob?.cancel()
+        connectAlertJob = null
         session.sendIncomingCall(call.label)
+    }
+
+    /**
+     * 来电提醒专用的「先连上手环」。
+     *
+     * 和通知转发的 ensureConnected 同思路：从机模式不连；已连就直接用；
+     * 没配对信息就放弃；否则真的发起连接（[BandSession.connectAndAuthenticate]
+     * 自带连接互斥，和 BandService 的自动连接不会互相打断）。
+     */
+    private suspend fun ensureConnectedForCall(): Boolean {
+        if (prefs.linkRole.first() == LinkRole.SLAVE) return false
+        if (session.connectionState.value == ConnectionState.Authenticated) return true
+        val mac = prefs.mac.first()
+        val key = prefs.authKey.first()
+        if (mac.isNullOrBlank() || key.isNullOrBlank()) {
+            Log.d(TAG, "没有配对信息，来电页无法补发")
+            return false
+        }
+        Log.d(TAG, "来电触发连接手环：$mac")
+        return withTimeoutOrNull(CONNECT_FOR_CALL_TIMEOUT_MS) {
+            session.connectAndAuthenticate(mac, key)
+        } ?: false
     }
 
     private fun clearCall(restoreAudio: Boolean = true) {
         alertJob?.cancel()
         alertJob = null
+        connectAlertJob?.cancel()
+        connectAlertJob = null
         actionTimeoutJob?.cancel()
         actionTimeoutJob = null
         val had = active

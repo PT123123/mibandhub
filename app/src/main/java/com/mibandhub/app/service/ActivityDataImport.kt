@@ -2,6 +2,7 @@ package com.mibandhub.app.service
 
 import android.content.Context
 import com.mibandhub.app.data.BandPrefs
+import com.mibandhub.app.data.DataSources
 import com.mibandhub.app.data.HeartRateSample
 import com.mibandhub.app.data.SleepNightRecord
 import com.mibandhub.app.proto.MinuteSample
@@ -30,8 +31,9 @@ object ActivityDataImport {
         prefs: BandPrefs,
         nights: List<SleepNightRecord>,
         samples: List<MinuteSample> = emptyList(),
+        deviceId: String = DataSources.LEGACY,
     ) = withContext(Dispatchers.IO) {
-        prefs.importSleepNights(nights)
+        prefs.importSleepNights(nights, deviceId)
 
         // 心率 0 是「这分钟没测到」（未佩戴/监测关了），直接丢；非 0 异常值
         // 交给 [BandPrefs.replaceHeartRateSamples] 的口径过滤。
@@ -39,7 +41,7 @@ object ActivityDataImport {
         val hr = samples
             .filter { it.heartRate > 0 }
             .map { HeartRateSample(it.time.atZone(zone).toInstant().toEpochMilli(), it.heartRate) }
-        prefs.replaceHeartRateSamples(hr)
+        prefs.replaceHeartRateSamples(hr, deviceId)
 
         WidgetRenderer.updateAll(context)
     }

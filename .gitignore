@@ -44,9 +44,18 @@ captures/
 
 # 表盘设计工作台：依赖与解包参考不进库
 watchface/node_modules/
+watchface/build/
+watchface/refs/
+watchface/output/
 watchface/refs/digital-codex/
 watchface/refs/inspected/
 watchface/output/*.bin
+
+# 本机备份（legacy App 数据导出、别家 App 的 data），含个人数据，绝不进库
+backup/
+
+# 设计工具工程文件（本机工具专用，不跨机器通用）
+*.miora
 
 # ---- 手环快应用（quickapp）----
 quickapp/node_modules/

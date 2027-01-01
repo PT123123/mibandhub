@@ -133,6 +133,19 @@ object BandSettings {
         byteArrayOf(0x06, 0x16, 0x00, (if (enabled) 0x01 else 0x00).toByte())
 
     /**
+     * 达标提醒（GB `setGoalNotification`）：每日步数到达目标时手环振动。
+     *
+     * ```
+     * 开启 06 06 00 01 / 关闭 06 06 00 00   （配置特征 00000003）
+     * ```
+     *
+     * 用户明确要求关掉「每天走到六七千步就振动说目标完成」；应用侧目前不提供
+     * 开关，连接时直接下发关闭报文。
+     */
+    fun goalNotificationCommand(enabled: Boolean): ByteArray =
+        byteArrayOf(0x06, 0x06, 0x00, (if (enabled) 0x01 else 0x00).toByte())
+
+    /**
      * 断开提醒（GB setDisconnectNotification）：手环与手机断开蓝牙时手环自己振动提醒。
      * 「定时」形态会往 cmd[4..7] 填开始/结束时刻，「常开」全填零。
      */

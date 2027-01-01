@@ -124,7 +124,7 @@ please reduce size! Current size:1848kb.
 
 代码里 `WatchFace.MAX_PAYLOAD_BYTES` 已按 615 KB 对齐（2026-09-12）。
 仍待确认：615 KB 是手环的硬限制，还是工具侧的保守保护值。
-内置三张表盘实测打包结果：459 KB / 322 KB / 304 KB，都在限内。
+内置表盘实测：原版三张 459 / 322 / 304 KB，睡眠借槽改造版四张 538 / 526 / 611 / 611 KB，都在 615 KB 内。
 
 ## 5. 表盘从哪来 / 怎么做
 
@@ -137,13 +137,20 @@ please reduce size! Current size:1848kb.
 
 | id | 名字 | 作者 | 授权 | 来源 |
 |---|---|---|---|---|
-| `digital-codex` | Digital Codex | gryffyn | CC BY-NC-SA 4.0 | amazfitwatchfaces #5183 |
-| `mint-minimal` | 薄荷极简 | 本项目自制 | CC0-1.0 | watchface-js 生成 |
-| `amber-minimal` | 琥珀极简 | 本项目自制 | CC0-1.0 | watchface-js 生成 |
+| `digital-codex` | Digital Codex | gryffyn | CC BY-NC-SA 4.0 | amazfitwatchfaces #5183（原版，未改动） |
+| `mint-minimal` | 薄荷极简 | 本项目自制 | CC0-1.0 | watchface-js 生成（原版，未改动） |
+| `amber-minimal` | 琥珀极简 | 本项目自制 | CC0-1.0 | watchface-js 生成（原版，未改动） |
+| `my-daily-face` | 我的日常表盘（睡眠版） | 本项目自制 | CC0-1.0 | `watchface/` 自设计，含天气 / 借槽昨睡今起 |
+| `digital-codex-sleep` | Digital Codex（睡眠版） | gryffyn / 本项目改 | CC BY-NC-SA 4.0 | amazfitwatchfaces #5183（去步数/心率/闹钟，加睡眠） |
+| `mint-sleep` | 薄荷极简（睡眠版） | 本项目自制 | CC0-1.0 | 原薄荷极简改装（双行时间 + 天气/睡眠，无步数） |
+| `amber-sleep` | 琥珀极简（睡眠版） | 本项目自制 | CC0-1.0 | 原琥珀极简改装（双行时间 + 天气/睡眠，无步数） |
+
+原版三张与睡眠借槽改造版四张在 `manifest.json` 里并列，互不覆盖；手环 8 Pro 的
+表盘页走独立路由 `watchface-xiaomi`，手环 5 的华米表盘页仍走 `watchface`。
 
 收录纪律：**只收条款明确允许再分发的**。实测 amazfitwatchfaces 的 Mi Band 5
 新上传区几乎全是「Paid content」面，明确开放授权的很少 —— 宁缺毋滥，
-缺的额度用自制补。自制两张走的是 `watchface-js`（npm，`wfjs writeBin
+缺的额度用自制补。自制的几张走的是 `watchface-js`（npm，`wfjs writeBin
 -i <目录> -m miband5`）：Pillow 画素材（数字条 + 背景 + 内嵌预览图）→
 按解包 Digital Codex 得到的 `watchface.json` 模板填布局 → 打包 →
 `readBin` 往返校验。生成脚本收在 `tools/watchfaces/`（含复现步骤）。

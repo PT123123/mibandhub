@@ -1,6 +1,12 @@
 package com.mibandhub.app.ui.device
 
+import android.Manifest
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,12 +25,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +55,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mibandhub.app.data.DeviceKind
 import com.mibandhub.app.data.Pairing
 import com.mibandhub.app.data.PairingQr
 import com.mibandhub.app.ui.components.NoticeBanner
@@ -78,12 +88,37 @@ fun PairingScreen(vm: DeviceViewModel, onDone: () -> Unit) {
     // 扫码覆盖层开关：点「扫码填入」打开相机，扫到本工具的配对二维码自动回填
     var scanning by remember { mutableStateOf(false) }
 
+    // 系统已配对的蓝牙设备列表（选一台就自动填名称 + MAC，并尽量猜型号）
+    var bondedDialog by remember { mutableStateOf(false) }
+    var bondedDevices by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    fun loadBonded() {
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+        bondedDevices = try {
+            adapter?.bondedDevices.orEmpty()
+                .map { (it.name ?: "未命名蓝牙设备") to it.address }
+                .sortedBy { it.first }
+        } catch (e: SecurityException) {
+            emptyList()
+        }
+        bondedDialog = true
+    }
+    val bluetoothPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            loadBonded()
+        } else {
+            Toast.makeText(context, "需要「附近的设备」权限才能读取已配对设备", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     // 以「已存的配对信息」为初值：重新配对就是来改的，不该让用户从空白开始敲。
     // 用 seed 做 remember 的键 —— 存储还没读出来时 seed 是 null（先渲染空表单），
     // 读出来之后一次性填上。这个间隔只有几毫秒，人来不及输入。
     var nameText by remember(seed) { mutableStateOf(seed?.name.orEmpty()) }
     var macText by remember(seed) { mutableStateOf(seed?.mac.orEmpty()) }
     var keyText by remember(seed) { mutableStateOf(seed?.authKey.orEmpty()) }
+    var kind by remember(seed) { mutableStateOf(seed?.kind ?: DeviceKind.MI_BAND_5) }
     var keyVisible by remember { mutableStateOf(false) }
 
     val normalizedMac = Pairing.normalizeMac(macText)
@@ -122,6 +157,52 @@ fun PairingScreen(vm: DeviceViewModel, onDone: () -> Unit) {
 
         // ---- 设备身份 ----
         SectionCard(title = "设备身份", accent = MaterialTheme.colorScheme.primary) {
+            Text(
+                "先选型号 —— 两种手环走的是完全不同的协议。",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DeviceKind.entries.forEach { option ->
+                    FilterChip(
+                        selected = kind == option,
+                        onClick = { kind = option },
+                        label = { Text(option.label) },
+                    )
+                }
+            }
+            if (kind == DeviceKind.MI_BAND_8_PRO) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "小米手环 8 Pro 走蓝牙串口（SPP）+ 小米 Vela 协议，AuthKey 用小米账号取：" +
+                        "`python xiaomi_authkey.py -e 你的账号`（手机端日志里一般没有它的密钥）。",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // MAC 不用手敲：直接从系统蓝牙已配对设备里点选
+            OutlinedButton(
+                onClick = {
+                    val granted = context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
+                        PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        loadBonded()
+                    } else {
+                        bluetoothPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text("从系统已配对蓝牙设备选择（自动填 MAC）")
+            }
+
+            Spacer(Modifier.height(12.dp))
+
             // 最省事的入口：电脑上 `python pairing_qr.py` 弹出二维码，这里扫一下直填
             Button(
                 onClick = { scanning = true },
@@ -143,7 +224,7 @@ fun PairingScreen(vm: DeviceViewModel, onDone: () -> Unit) {
                 value = nameText,
                 onValueChange = { nameText = it },
                 label = { Text("名称（随便起）") },
-                placeholder = { Text(Pairing.DEFAULT_NAME) },
+                placeholder = { Text(kind.defaultName) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -317,7 +398,7 @@ fun PairingScreen(vm: DeviceViewModel, onDone: () -> Unit) {
                 val mac = normalizedMac ?: return@Button
                 val key = normalizedKey ?: return@Button
                 scope.launch {
-                    vm.savePairing(mac, Pairing.normalizeName(nameText), key)
+                    vm.savePairing(mac, Pairing.normalizeName(nameText, kind), key, kind)
                     onDone()
                 }
             },
@@ -342,6 +423,56 @@ fun PairingScreen(vm: DeviceViewModel, onDone: () -> Unit) {
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (bondedDialog) {
+        AlertDialog(
+            onDismissRequest = { bondedDialog = false },
+            title = { Text("已配对的蓝牙设备") },
+            text = {
+                Column {
+                    if (bondedDevices.isEmpty()) {
+                        Text(
+                            "没读到已配对的设备。先去手机「设置 → 蓝牙」里把小米手环配对上，再回来选。",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else {
+                        bondedDevices.forEach { (deviceName, address) ->
+                            TextButton(
+                                onClick = {
+                                    macText = address
+                                    if (nameText.isBlank()) nameText = deviceName
+                                    // 按名字猜型号：Band 8 Pro 走小米 Vela，其余按手环 5
+                                    if (deviceName.contains("8 Pro", ignoreCase = true) ||
+                                        deviceName.contains("Smart Band 8", ignoreCase = true)
+                                    ) {
+                                        kind = DeviceKind.MI_BAND_8_PRO
+                                    } else if (deviceName.contains("手环5", ignoreCase = true) ||
+                                        deviceName.contains("Band 5", ignoreCase = true)
+                                    ) {
+                                        kind = DeviceKind.MI_BAND_5
+                                    }
+                                    bondedDialog = false
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(deviceName, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(
+                                        address,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { bondedDialog = false }) { Text("关闭") }
+            },
+        )
     }
 
     if (scanning) {

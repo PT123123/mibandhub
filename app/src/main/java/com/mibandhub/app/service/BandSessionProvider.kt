@@ -26,6 +26,16 @@ object BandSessionProvider {
         session ?: BandSession(
             context.applicationContext,
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-        ).also { session = it }
+        ).also { created ->
+            // 手环上点「在手机上打开」：交给通知监听器把对应通知拉回前台。
+            created.setOpenOnPhoneHandler { pkg, key ->
+                BandNotificationListener.instance?.openOnPhone(pkg, key)
+            }
+            // 8 Pro 来电快捷回复：手环选短语后由手机发短信并拒接。
+            created.setCallQuickReplyHandler { number, message ->
+                CallBridge.get(context.applicationContext).handleBandQuickReply(number, message)
+            }
+            session = created
+        }
     }
 }

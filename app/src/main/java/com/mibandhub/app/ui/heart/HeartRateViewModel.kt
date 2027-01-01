@@ -2,11 +2,16 @@ package com.mibandhub.app.ui.heart
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.mibandhub.app.ble.ConnectionState
+import com.mibandhub.app.data.BandPrefs
 import com.mibandhub.app.data.HeartMeasureRecord
+import com.mibandhub.app.data.PairedDevice
 import com.mibandhub.app.service.HeartMeasureController
 import com.mibandhub.app.service.MeasurePhase
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 
 /**
  * 心率页的 VM：进程级的测量编排住在 [HeartMeasureController] 里
@@ -19,6 +24,11 @@ import kotlinx.coroutines.flow.StateFlow
 class HeartRateViewModel(app: Application) : AndroidViewModel(app) {
 
     private val controller = HeartMeasureController.get(app)
+    private val prefs = BandPrefs(app)
+
+    /** 已配对设备（历史筛选按设备名显示用）。 */
+    val devices: StateFlow<List<PairedDevice>> =
+        prefs.devices.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val phase: StateFlow<MeasurePhase> = controller.phase
     val elapsedSec: StateFlow<Int> = controller.elapsedSec

@@ -6,6 +6,7 @@ import android.app.Application
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -14,13 +15,30 @@ import androidx.lifecycle.viewModelScope
 import com.mibandhub.app.ble.ConnectionState
 import com.mibandhub.app.data.BandPrefs
 import com.mibandhub.app.data.BatterySample
+import com.mibandhub.app.data.DataSources
+import com.mibandhub.app.data.DeviceKind
+import com.mibandhub.app.data.PairedDevice
 import com.mibandhub.app.data.HealthConnectSleepSource
 import com.mibandhub.app.proto.BandSettings
 import com.mibandhub.app.proto.FULL_HISTORY_DAYS
+import com.mibandhub.app.proto.xiaomi.XiaomiAlarm
+import com.mibandhub.app.proto.xiaomi.XiaomiDisplayItem
+import com.mibandhub.app.proto.xiaomi.XiaomiDndState
+import com.mibandhub.app.proto.xiaomi.XiaomiMediaState
+import com.mibandhub.app.proto.xiaomi.XiaomiReminder
+import com.mibandhub.app.proto.xiaomi.XiaomiStorageInfo
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceFile
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInfo
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallState
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfacePreviewStore
+import com.mibandhub.app.proto.xiaomi.XiaomiWorldClockCatalog
 import com.mibandhub.app.service.ActivityDataImport
 import com.mibandhub.app.service.BandSessionProvider
+import com.mibandhub.app.service.SleepSlotBridgeManager
 import com.mibandhub.app.service.SleepSyncManager
 import com.mibandhub.app.service.SleepSyncPhase
+import com.mibandhub.app.service.WeatherSyncManager
+import com.mibandhub.app.service.WeatherSyncPhase
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -62,6 +80,7 @@ data class PairingSeed(
     val mac: String,
     val name: String,
     val authKey: String,
+    val kind: DeviceKind,
 )
 
 /**
@@ -102,6 +121,10 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     val authKey: StateFlow<String?> =
         prefs.authKey.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** 当前配对的型号 —— 决定走华米 BLE 还是小米 Vela 协议。 */
+    val deviceKind: StateFlow<DeviceKind> =
+        prefs.deviceKind.stateIn(viewModelScope, SharingStarted.Eagerly, DeviceKind.MI_BAND_5)
+
     val autoConnect: StateFlow<Boolean> =
         prefs.autoConnect.stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
@@ -114,10 +137,25 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
             !mac.isNullOrBlank() && !key.isNullOrBlank()
         }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    /** 全部已配对设备（多设备切换 / 管理用）。 */
+    val devices: StateFlow<List<PairedDevice>> =
+        prefs.devices.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val activeMac: StateFlow<String?> =
+        prefs.activeMac.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** true = 配对页处于「添加新设备」模式（表单空白，而不是填当前设备）。 */
+    private val _pairingNew = MutableStateFlow(false)
+    val pairingNew: StateFlow<Boolean> = _pairingNew.asStateFlow()
+
     /** 配对页的初值。本地存储读出来之前是 null，读出来之后就不再变。 */
     val pairingSeed: StateFlow<PairingSeed?> =
-        combine(prefs.mac, prefs.name, prefs.authKey) { mac, name, key ->
-            PairingSeed(mac.orEmpty(), name.orEmpty(), key.orEmpty())
+        combine(prefs.mac, prefs.name, prefs.authKey, prefs.deviceKind, _pairingNew) { mac, name, key, kind, isNew ->
+            if (isNew) {
+                PairingSeed("", "", "", DeviceKind.MI_BAND_8_PRO)
+            } else {
+                PairingSeed(mac.orEmpty(), name.orEmpty(), key.orEmpty(), kind)
+            }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // ---- 连接状态 ----
@@ -196,16 +234,45 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
 
     fun hasBluetoothPermission(): Boolean = checkBluetoothPermission(getApplication())
 
+    /** 进入配对页前调用：true = 添加新设备（空白表单），false = 编辑当前设备。 */
+    fun beginPairing(newDevice: Boolean) {
+        _pairingNew.value = newDevice
+    }
+
     /** 存下配对信息（已规范化过）。存完顺手清掉上一次的报错 —— 换了新信息，旧结论不作数了。 */
-    suspend fun savePairing(mac: String, name: String, authKey: String) {
-        prefs.saveDevice(mac, name, authKey)
+    suspend fun savePairing(
+        mac: String,
+        name: String,
+        authKey: String,
+        kind: DeviceKind = DeviceKind.MI_BAND_5,
+    ) {
+        // 换了型号旧连接就不能再用了，先断掉；BandSession 下次连接时会切到对应协议。
+        session.disconnect()
+        prefs.saveDevice(mac, name, authKey, kind)
+        _pairingNew.value = false
         _error.value = null
     }
 
-    /** 忘记设备：断开连接并抹掉本地的 MAC / 名称 / AuthKey。 */
-    suspend fun forgetDevice() {
-        disconnect()
-        prefs.forgetDevice()
+    /** 忘记设备：断开连接并抹掉本地的 MAC / 名称 / AuthKey（默认当前设备）。数据保留。 */
+    suspend fun forgetDevice(mac: String? = null) {
+        val target = mac ?: prefs.mac.first()
+        if (target == null || target == prefs.mac.first()) disconnect()
+        prefs.forgetDevice(target)
+    }
+
+    /** 切换当前设备：断开旧连接，之后自动连接 / 通知转发 / 测量都走新设备。 */
+    fun switchDevice(mac: String) {
+        viewModelScope.launch {
+            if (prefs.mac.first() == mac) return@launch
+            disconnect()
+            prefs.setActiveDevice(mac)
+            _error.value = null
+        }
+    }
+
+    /** 改设备显示名（不影响连接）。 */
+    fun renameDevice(mac: String, name: String) {
+        viewModelScope.launch { prefs.renameDevice(mac, name) }
     }
 
     fun setAutoConnect(enabled: Boolean) {
@@ -243,7 +310,7 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
             val nights = healthConnect.readNights(
                 ZonedDateTime.now().minusDays(FULL_HISTORY_DAYS.toLong()),
             )
-            ActivityDataImport.import(app, prefs, nights)
+            ActivityDataImport.import(app, prefs, nights, deviceId = DataSources.HEALTH_CONNECT)
             nights.size to nights.sumOf { it.totalMinutes }
         }
     }
@@ -279,9 +346,129 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     /** 可选档位（分钟），界面直接拿它渲染选项。 */
     val autoHeartRateIntervals: List<Int> = BandPrefs.AUTO_HR_INTERVALS
 
-    /** 手环电量记录（时间点 + 电量），按时间从早到晚，永久保存。 */
+    // ---- 小米手环 8 Pro 专属 ----
+
+    val xiaoAlarms: StateFlow<List<XiaomiAlarm>> =
+        prefs.xiaoAlarms.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val xiaoAlarmMax: StateFlow<Int> =
+        prefs.xiaoAlarmMax.stateIn(viewModelScope, SharingStarted.Eagerly, 10)
+
+    val xiaoReminders: StateFlow<List<XiaomiReminder>> =
+        prefs.xiaoReminders.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val xiaoReminderMax: StateFlow<Int> =
+        prefs.xiaoReminderMax.stateIn(viewModelScope, SharingStarted.Eagerly, 10)
+
+    val xiaoWorldClocks: StateFlow<List<String>> =
+        prefs.xiaoWorldClocks.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val xiaoWorldClockSupported: StateFlow<Boolean> = session.xiaoWorldClockSupported
+    val xiaoDndSupported: StateFlow<Boolean> = session.xiaoDndSupported
+    val xiaoDndModeBased: StateFlow<Boolean> = session.xiaoDndModeBased
+    val xiaoDndMode: StateFlow<Int> =
+        prefs.xiaoDndMode.stateIn(viewModelScope, SharingStarted.Eagerly, XiaomiDndState.MODE_OFF)
+    val xiaoDndStart: StateFlow<Int> =
+        prefs.xiaoDndStart.stateIn(viewModelScope, SharingStarted.Eagerly, 22 * 60)
+    val xiaoDndEnd: StateFlow<Int> =
+        prefs.xiaoDndEnd.stateIn(viewModelScope, SharingStarted.Eagerly, 7 * 60)
+
+    val xiaoDisplayItems: StateFlow<List<XiaomiDisplayItem>> =
+        prefs.xiaoDisplayItems.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val xiaoStorageInfo: StateFlow<XiaomiStorageInfo?> = session.xiaoStorageInfo
+    val xiaoWristSupported: StateFlow<Boolean> = session.xiaoWristSupported
+    val xiaoAppLayout: StateFlow<Int> =
+        prefs.xiaoAppLayout.stateIn(viewModelScope, SharingStarted.Eagerly, 1)
+    val xiaoWristMode: StateFlow<Int> =
+        prefs.xiaoWristMode.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val xiaoWristStart: StateFlow<Int> =
+        prefs.xiaoWristStart.stateIn(viewModelScope, SharingStarted.Eagerly, 8 * 60)
+    val xiaoWristEnd: StateFlow<Int> =
+        prefs.xiaoWristEnd.stateIn(viewModelScope, SharingStarted.Eagerly, 22 * 60)
+    val xiaoWristSensitivity: StateFlow<Int> =
+        prefs.xiaoWristSensitivity.stateIn(viewModelScope, SharingStarted.Eagerly, 1)
+
+    val xiaoHrDisabled: StateFlow<Boolean> =
+        prefs.xiaoHrDisabled.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val xiaoHrInterval: StateFlow<Int> =
+        prefs.xiaoHrInterval.stateIn(viewModelScope, SharingStarted.Eagerly, 10)
+    val xiaoAdvancedMonitoring: StateFlow<Boolean> =
+        prefs.xiaoAdvancedMonitoring.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val xiaoBreathingScore: StateFlow<Boolean> =
+        prefs.xiaoBreathingScore.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val xiaoSpo2AllDay: StateFlow<Boolean> =
+        prefs.xiaoSpo2AllDay.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val xiaoSpo2Low: StateFlow<Int> =
+        prefs.xiaoSpo2Low.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val xiaoStressAllDay: StateFlow<Boolean> =
+        prefs.xiaoStressAllDay.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val xiaoStressRelax: StateFlow<Boolean> =
+        prefs.xiaoStressRelax.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val xiaoGoalNotify: StateFlow<Boolean> =
+        prefs.xiaoGoalNotify.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val xiaoScreenOnNotify: StateFlow<Boolean> =
+        prefs.xiaoScreenOnNotify.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val xiaoStandingEnabled: StateFlow<Boolean> =
+        prefs.xiaoStandingEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val xiaoStandingStart: StateFlow<Int> =
+        prefs.xiaoStandingStart.stateIn(viewModelScope, SharingStarted.Eagerly, 6 * 60)
+    val xiaoStandingEnd: StateFlow<Int> =
+        prefs.xiaoStandingEnd.stateIn(viewModelScope, SharingStarted.Eagerly, 22 * 60)
+    val xiaoStandingDnd: StateFlow<Boolean> =
+        prefs.xiaoStandingDnd.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val xiaoStandingDndStart: StateFlow<Int> =
+        prefs.xiaoStandingDndStart.stateIn(viewModelScope, SharingStarted.Eagerly, 12 * 60)
+    val xiaoStandingDndEnd: StateFlow<Int> =
+        prefs.xiaoStandingDndEnd.stateIn(viewModelScope, SharingStarted.Eagerly, 14 * 60)
+    val xiaoSleepModeEnabled: StateFlow<Boolean> =
+        prefs.xiaoSleepModeEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val xiaoSleepModeStart: StateFlow<Int> =
+        prefs.xiaoSleepModeStart.stateIn(viewModelScope, SharingStarted.Eagerly, 22 * 60)
+    val xiaoSleepModeEnd: StateFlow<Int> =
+        prefs.xiaoSleepModeEnd.stateIn(viewModelScope, SharingStarted.Eagerly, 6 * 60)
+    val xiaoMusicEnabled: StateFlow<Boolean> =
+        prefs.xiaoMusicEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    /** 手环正在振动（查找手环）—— 由会话层驱动。 */
+    val findWatchActive: StateFlow<Boolean> = session.findWatchActive
+
+    /** 手机当前媒体状态（推给手环的那份）。 */
+    val mediaState: StateFlow<XiaomiMediaState?> = session.mediaState
+
+    /** 手环上的表盘列表。 */
+    val xiaoWatchfaces: StateFlow<List<XiaomiWatchfaceInfo>> =
+        prefs.xiaoWatchfaces.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 8 Pro 日历同步开关（滴答清单等同步到系统日历后的待办也会进手环）。 */
+    val xiaoCalendarSync: StateFlow<Boolean> =
+        prefs.xiaoCalendarSync.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** 8 Pro 快捷回复短语（以手环 GET 回读为准）。 */
+    val xiaoCannedMessages: StateFlow<List<String>> =
+        prefs.xiaoCannedMessages.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 表盘安装进度。 */
+    val xiaoWatchfaceInstall: StateFlow<XiaomiWatchfaceInstallState> = session.xiaomiWatchfaceInstall
+
+    /** 用户刚选中的小米表盘文件（解析成功才非 null）。 */
+    private val _pickedWatchface = MutableStateFlow<XiaomiWatchfaceFile?>(null)
+    val pickedWatchface: StateFlow<XiaomiWatchfaceFile?> = _pickedWatchface.asStateFlow()
+
+    /** 预览缓存写入版本号，变更时让手环表盘列表重新按 id 读取预览。 */
+    private val _xiaoWatchfacePreviewRevision = MutableStateFlow(0)
+    val xiaoWatchfacePreviewRevision: StateFlow<Int> = _xiaoWatchfacePreviewRevision.asStateFlow()
+
+    /** 选文件/解析失败的原因。 */
+    private val _watchfaceFileError = MutableStateFlow<String?>(null)
+    val watchfaceFileError: StateFlow<String?> = _watchfaceFileError.asStateFlow()
+
+    /** 全部设备的电量记录（带 deviceId），电量页按设备筛选时用。 */
+    val batteryHistoryAll: StateFlow<List<BatterySample>> =
+        prefs.batteryHistoryAll.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 当前设备的电量记录（时间点 + 电量），按时间从早到晚，永久保存。 */
     val batteryHistory: StateFlow<List<BatterySample>> =
-        prefs.batteryHistory.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        combine(prefs.batteryHistoryAll, prefs.mac) { list, mac ->
+            if (mac == null) list else list.filter { it.deviceId == mac }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val dndMode: StateFlow<String> =
         prefs.dndMode.stateIn(viewModelScope, SharingStarted.Eagerly, "off")
@@ -300,6 +487,29 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
 
     val nightEnd: StateFlow<Int> =
         prefs.nightEndMinute.stateIn(viewModelScope, SharingStarted.Eagerly, 7 * 60)
+
+    // ---- 天气同步 ----
+    /** 天气同步总开关（默认开）。 */
+    val weatherEnabled: StateFlow<Boolean> =
+        prefs.weatherEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    /** 手填城市；空 = 自动按 IP 定位。 */
+    val weatherCity: StateFlow<String> =
+        prefs.weatherCity.stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
+    /** 上次成功下发的时间与摘要（冷启动也能显示）。 */
+    val weatherLastAt: StateFlow<Long> =
+        prefs.weatherLastAt.stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+    val weatherLastSummary: StateFlow<String?> =
+        prefs.weatherLastSummary.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** 进程级的同步阶段：更新中 / 完成 / 失败。 */
+    val weatherSync: StateFlow<WeatherSyncPhase> = WeatherSyncManager.phase
+
+    /** 表盘睡眠借槽开关（默认开）。 */
+    val sleepSlotBridge: StateFlow<Boolean> =
+        prefs.sleepSlotBridge.stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val sleepSlotSummary: StateFlow<String?> = SleepSlotBridgeManager.lastSummary
 
     /** 主菜单顺序。没存过时回落到 MB5 出厂默认。 */
     val menuOrder: StateFlow<List<BandSettings.Item>> =
@@ -339,6 +549,37 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     /** 睡眠监测开关：只存偏好，不涉及手环下发 —— 它的效果在 BandService 的自动拉取。 */
     fun setSleepMonitoring(enabled: Boolean) {
         viewModelScope.launch { prefs.setSleepMonitoring(enabled) }
+    }
+
+    // ---- 天气同步 ----
+
+    /** 开关：存偏好；打开且正连着就立刻推一次（不用等下一次自动刷新）。 */
+    fun setWeatherEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setWeatherEnabled(enabled)
+            if (enabled && isLinked()) WeatherSyncManager.refreshNow(getApplication())
+        }
+    }
+
+    /** 手填城市（空 = 自动定位）：存完若正连着就立刻按新城市更新一次。 */
+    fun setWeatherCity(city: String) {
+        viewModelScope.launch {
+            prefs.setWeatherCity(city)
+            if (isLinked() && prefs.weatherEnabled.first()) {
+                WeatherSyncManager.refreshNow(getApplication())
+            }
+        }
+    }
+
+    /** 设备页「立即更新天气」。 */
+    fun refreshWeather() = WeatherSyncManager.refreshNow(getApplication())
+
+    /** 表盘睡眠借槽开关：存偏好；打开且连着就立刻补写一次。 */
+    fun setSleepSlotBridge(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setSleepSlotBridge(enabled)
+            if (enabled && isLinked()) SleepSlotBridgeManager.syncNow(getApplication())
+        }
     }
 
     fun setLiftWake(enabled: Boolean) = applySetting("抬腕亮屏") {
@@ -446,7 +687,395 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { prefs.setRemindFullyCharged(enabled) }
     }
 
+    // ---- 8 Pro 专属动作 ----
+
+    /** 查找手环：点一下开始振动，再点一下停止（会话层 30 秒自动停）。 */
+    fun toggleFindWatch() {
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能查找手环"
+            return
+        }
+        if (session.findWatchActive.value) {
+            session.stopFindWatch()
+            _settingsStatus.value = "已停止查找手环"
+        } else {
+            session.startFindWatch()
+            _settingsStatus.value = "手环开始振动，找到后再点一次停止"
+        }
+    }
+
+    fun refreshAlarms() {
+        if (isLinked()) session.requestAlarms()
+    }
+
+    /** 新建或修改一个闹钟（id > 0 走编辑，否则新建）。 */
+    fun saveAlarm(alarm: XiaomiAlarm) {
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能同步闹钟"
+            return
+        }
+        if (alarm.id >= 0) session.updateAlarm(alarm) else session.createAlarm(alarm)
+        _settingsStatus.value = "闹钟 ${alarm.timeLabel} 已下发到手环"
+    }
+
+    fun setAlarmEnabled(alarm: XiaomiAlarm, enabled: Boolean) {
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能修改闹钟"
+            return
+        }
+        session.updateAlarm(alarm.copy(enabled = enabled))
+        _settingsStatus.value = if (enabled) "已开启 ${alarm.timeLabel}" else "已关闭 ${alarm.timeLabel}"
+    }
+
+    fun deleteAlarm(alarm: XiaomiAlarm) {
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能删除闹钟"
+            return
+        }
+        session.deleteAlarm(alarm.id)
+        _settingsStatus.value = "已删除闹钟 ${alarm.timeLabel}"
+    }
+
+    fun refreshReminders() {
+        if (isLinked()) session.requestReminders()
+    }
+
+    /** 新建或修改一条日程提醒（id >= 0 走编辑，否则新建）。 */
+    fun saveReminder(reminder: XiaomiReminder) {
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能同步日程提醒"
+            return
+        }
+        if (reminder.title.isBlank()) {
+            _settingsStatus.value = "提醒标题不能为空"
+            return
+        }
+        if (reminder.id >= 0) session.updateReminder(reminder) else session.createReminder(reminder)
+        _settingsStatus.value = "日程提醒「${reminder.title}」已下发到手环"
+    }
+
+    fun deleteReminder(reminder: XiaomiReminder) {
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能删除日程提醒"
+            return
+        }
+        session.deleteReminder(reminder.id)
+        _settingsStatus.value = "已删除日程提醒「${reminder.title}」"
+    }
+
+    fun refreshXiaoWorldClocks() {
+        if (isLinked()) session.requestXiaoWorldClocks()
+    }
+
+    /** 添加一个世界时钟城市代码（手环只认 C 开头的小米城市代码）。 */
+    fun addXiaoWorldClock(raw: String) {
+        val code = XiaomiWorldClockCatalog.normalize(raw)
+        if (code == null) {
+            _settingsStatus.value = "请填写城市代码（如 C173）"
+            return
+        }
+        xiaoSetting("世界时钟") {
+            val current = prefs.xiaoWorldClocks.first()
+            if (current.none { it.equals(code, ignoreCase = true) }) {
+                session.applyXiaoWorldClocks(current + code)
+            }
+        }
+    }
+
+    fun removeXiaoWorldClock(code: String) = xiaoSetting("世界时钟") {
+        session.applyXiaoWorldClocks(
+            prefs.xiaoWorldClocks.first().filterNot { it.equals(code, ignoreCase = true) },
+        )
+    }
+
+    fun setXiaoDndMode(mode: Int) = xiaoSetting("免打扰") {
+        session.applyXiaoDnd(mode, prefs.xiaoDndStart.first(), prefs.xiaoDndEnd.first())
+    }
+
+    fun setXiaoDndEnabled(enabled: Boolean) = xiaoSetting("免打扰") {
+        val mode = if (enabled) XiaomiDndState.MODE_ALWAYS else XiaomiDndState.MODE_OFF
+        session.applyXiaoDnd(mode, prefs.xiaoDndStart.first(), prefs.xiaoDndEnd.first())
+    }
+
+    fun setXiaoDndTimes(startMinute: Int, endMinute: Int) = xiaoSetting("免打扰时段") {
+        session.applyXiaoDnd(prefs.xiaoDndMode.first(), startMinute, endMinute)
+    }
+
+    fun setXiaoHrDisabled(disabled: Boolean) = xiaoSetting("自动心率检测") {
+        session.applyXiaoHeartRate(
+            disabled = disabled,
+            intervalMinutes = prefs.xiaoHrInterval.first(),
+            advancedMonitoring = prefs.xiaoAdvancedMonitoring.first(),
+            breathingScoreOn = prefs.xiaoBreathingScore.first(),
+        )
+    }
+
+    fun setXiaoHrInterval(minutes: Int) = xiaoSetting("心率检测频率") {
+        session.applyXiaoHeartRate(
+            disabled = prefs.xiaoHrDisabled.first(),
+            intervalMinutes = minutes,
+            advancedMonitoring = prefs.xiaoAdvancedMonitoring.first(),
+            breathingScoreOn = prefs.xiaoBreathingScore.first(),
+        )
+    }
+
+    fun setXiaoAdvancedMonitoring(enabled: Boolean) = xiaoSetting("高精度睡眠监测") {
+        session.applyXiaoHeartRate(
+            disabled = prefs.xiaoHrDisabled.first(),
+            intervalMinutes = prefs.xiaoHrInterval.first(),
+            advancedMonitoring = enabled,
+            breathingScoreOn = prefs.xiaoBreathingScore.first(),
+        )
+    }
+
+    fun setXiaoBreathingScore(enabled: Boolean) = xiaoSetting("睡眠呼吸质量监测") {
+        session.applyXiaoHeartRate(
+            disabled = prefs.xiaoHrDisabled.first(),
+            intervalMinutes = prefs.xiaoHrInterval.first(),
+            advancedMonitoring = prefs.xiaoAdvancedMonitoring.first(),
+            breathingScoreOn = enabled,
+        )
+    }
+
+    fun setXiaoSpo2AllDay(enabled: Boolean) = xiaoSetting("血氧监测") {
+        session.applyXiaoSpo2(enabled, prefs.xiaoSpo2Low.first())
+    }
+
+    fun setXiaoSpo2Low(threshold: Int) = xiaoSetting("低血氧提醒") {
+        session.applyXiaoSpo2(prefs.xiaoSpo2AllDay.first(), threshold)
+    }
+
+    fun setXiaoStressAllDay(enabled: Boolean) = xiaoSetting("压力监测") {
+        session.applyXiaoStress(enabled, prefs.xiaoStressRelax.first())
+    }
+
+    fun setXiaoStressRelax(enabled: Boolean) = xiaoSetting("放松提醒") {
+        session.applyXiaoStress(prefs.xiaoStressAllDay.first(), enabled)
+    }
+
+    fun setXiaoGoalNotify(enabled: Boolean) = xiaoSetting("达标通知") {
+        session.applyXiaoGoalNotification(enabled)
+    }
+
+    fun setXiaoScreenOnNotify(enabled: Boolean) = xiaoSetting("通知亮屏") {
+        session.applyXiaoScreenOnNotify(enabled)
+    }
+
+    fun setXiaoStandingEnabled(enabled: Boolean) = xiaoSetting("久坐提醒") {
+        session.applyXiaoStanding(
+            enabled = enabled,
+            startMinute = prefs.xiaoStandingStart.first(),
+            endMinute = prefs.xiaoStandingEnd.first(),
+            dnd = prefs.xiaoStandingDnd.first(),
+            dndStartMinute = prefs.xiaoStandingDndStart.first(),
+            dndEndMinute = prefs.xiaoStandingDndEnd.first(),
+        )
+    }
+
+    fun setXiaoStandingTimes(startMinute: Int, endMinute: Int) = xiaoSetting("久坐提醒时段") {
+        session.applyXiaoStanding(
+            enabled = prefs.xiaoStandingEnabled.first(),
+            startMinute = startMinute,
+            endMinute = endMinute,
+            dnd = prefs.xiaoStandingDnd.first(),
+            dndStartMinute = prefs.xiaoStandingDndStart.first(),
+            dndEndMinute = prefs.xiaoStandingDndEnd.first(),
+        )
+    }
+
+    fun setXiaoStandingDnd(enabled: Boolean) = xiaoSetting("久坐免打扰") {
+        session.applyXiaoStanding(
+            enabled = prefs.xiaoStandingEnabled.first(),
+            startMinute = prefs.xiaoStandingStart.first(),
+            endMinute = prefs.xiaoStandingEnd.first(),
+            dnd = enabled,
+            dndStartMinute = prefs.xiaoStandingDndStart.first(),
+            dndEndMinute = prefs.xiaoStandingDndEnd.first(),
+        )
+    }
+
+    fun setXiaoStandingDndTimes(startMinute: Int, endMinute: Int) = xiaoSetting("久坐免打扰时段") {
+        session.applyXiaoStanding(
+            enabled = prefs.xiaoStandingEnabled.first(),
+            startMinute = prefs.xiaoStandingStart.first(),
+            endMinute = prefs.xiaoStandingEnd.first(),
+            dnd = prefs.xiaoStandingDnd.first(),
+            dndStartMinute = startMinute,
+            dndEndMinute = endMinute,
+        )
+    }
+
+    fun setXiaoSleepModeEnabled(enabled: Boolean) = xiaoSetting("睡眠模式") {
+        session.applyXiaoSleepMode(enabled, prefs.xiaoSleepModeStart.first(), prefs.xiaoSleepModeEnd.first())
+    }
+
+    fun setXiaoSleepModeTimes(startMinute: Int, endMinute: Int) = xiaoSetting("睡眠模式时段") {
+        session.applyXiaoSleepMode(prefs.xiaoSleepModeEnabled.first(), startMinute, endMinute)
+    }
+
+    /** 拖动排序松手后一次性下发整包应用列表（避免每跨一格就发一条 SET）。 */
+    fun commitXiaoDisplayItems(items: List<XiaomiDisplayItem>) = xiaoSetting("应用列表") {
+        session.applyXiaoDisplayItems(items)
+    }
+
+    fun setXiaoAppLayout(layout: Int) = xiaoSetting("应用布局") {
+        session.applyXiaoAppLayout(layout)
+    }
+
+    fun setXiaoWristMode(mode: Int) = xiaoSetting("抬腕亮屏") {
+        session.applyXiaoWristScreen(
+            mode = mode,
+            startMinute = prefs.xiaoWristStart.first(),
+            endMinute = prefs.xiaoWristEnd.first(),
+            sensitivity = prefs.xiaoWristSensitivity.first(),
+        )
+    }
+
+    fun setXiaoWristTimes(startMinute: Int, endMinute: Int) = xiaoSetting("抬腕亮屏时段") {
+        session.applyXiaoWristScreen(
+            mode = prefs.xiaoWristMode.first(),
+            startMinute = startMinute,
+            endMinute = endMinute,
+            sensitivity = prefs.xiaoWristSensitivity.first(),
+        )
+    }
+
+    fun setXiaoWristSensitivity(sensitivity: Int) = xiaoSetting("抬腕灵敏度") {
+        session.applyXiaoWristScreen(
+            mode = prefs.xiaoWristMode.first(),
+            startMinute = prefs.xiaoWristStart.first(),
+            endMinute = prefs.xiaoWristEnd.first(),
+            sensitivity = sensitivity,
+        )
+    }
+
+    fun toggleXiaoDisplayItem(item: XiaomiDisplayItem) {
+        val next = xiaoDisplayItems.value.map {
+            if (it.code == item.code) it.copy(enabled = !it.enabled) else it
+        }
+        commitXiaoDisplayItems(next)
+    }
+
+    fun setXiaoMusicEnabled(enabled: Boolean) = xiaoSetting("手环媒体控制") {
+        session.applyXiaoMusicControl(enabled)
+    }
+
+    fun mediaControl(action: String) {
+        session.mediaControl(action)
+    }
+
+    // ---- 8 Pro 表盘 ----
+
+    fun refreshXiaoWatchfaces() {
+        if (isLinked()) session.requestXiaoWatchfaces()
+    }
+
+    fun setXiaoWatchface(info: XiaomiWatchfaceInfo) {
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能切换表盘"
+            return
+        }
+        session.setXiaoWatchface(info.id)
+        _settingsStatus.value = "已切换到表盘「${info.name}」"
+    }
+
+    fun deleteXiaoWatchface(info: XiaomiWatchfaceInfo) {
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能删除表盘"
+            return
+        }
+        session.deleteXiaoWatchface(info.id)
+        XiaomiWatchfacePreviewStore.delete(getApplication(), info.id)
+        _settingsStatus.value = "已删除表盘「${info.name}」"
+    }
+
+    /** 选中一个本地文件并解析成小米表盘（读字节在 IO 线程）。 */
+    fun pickXiaoWatchfaceFile(uri: Uri) {
+        viewModelScope.launch {
+            _watchfaceFileError.value = null
+            _pickedWatchface.value = null
+            try {
+                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("无法读取文件")
+                }
+                val parsed = XiaomiWatchfaceFile.parse(bytes)
+                parsed.onSuccess { file ->
+                    file.preview?.let { preview ->
+                        XiaomiWatchfacePreviewStore.save(getApplication(), file.id, preview)
+                        _xiaoWatchfacePreviewRevision.value++
+                    }
+                    _pickedWatchface.value = file
+                }.onFailure { e ->
+                    _watchfaceFileError.value = e.message ?: "表盘文件解析失败"
+                }
+            } catch (e: Exception) {
+                _watchfaceFileError.value = "读取文件失败：${e.message}"
+            }
+        }
+    }
+
+    fun clearPickedWatchface() {
+        _pickedWatchface.value = null
+        _watchfaceFileError.value = null
+    }
+
+    fun installPickedXiaoWatchface() {
+        val file = _pickedWatchface.value
+        if (file == null) {
+            _watchfaceFileError.value = "先选择一个小米表盘文件（.bin）"
+            return
+        }
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能安装表盘"
+            return
+        }
+        session.installXiaoWatchface(file)
+        _settingsStatus.value = "开始安装表盘「${file.name}」"
+    }
+
+    /** 8 Pro 日历同步开关：偏好立即保存，连接时下发未来 30 天日程。 */
+    fun setXiaoCalendarSync(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setXiaoCalendarSync(enabled)
+            if (!isLinked()) {
+                _settingsStatus.value = "日历同步偏好已保存，连接手环后生效"
+                return@launch
+            }
+            val ok = if (enabled) session.syncXiaoCalendar() else session.disableXiaoCalendar()
+            _settingsStatus.value = "日历同步${if (enabled) "开启" else "关闭"}（${if (ok) "已下发" else "下发失败"}）"
+        }
+    }
+
+    fun syncXiaoCalendarNow() = xiaoSetting("日历同步") {
+        session.syncXiaoCalendar()
+    }
+
+    /** 8 Pro 快捷回复：每行一条，上限按手环回读的 maxReplies 决定。 */
+    fun setXiaoCannedMessages(raw: String) = xiaoSetting("快捷回复") {
+        val replies = raw.lineSequence().map { it.trim() }.filter { it.isNotBlank() }.take(10).toList()
+        prefs.setXiaoCannedMessages(replies)
+        session.applyXiaoCannedMessages(replies)
+    }
+
     // ---- 手环设置的内部工具 ----
+
+    /** 8 Pro 专属设置：必须先连着（值以手环为准，断开时改了也会被手环覆盖）。 */
+    private fun xiaoSetting(label: String, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            if (!isLinked()) {
+                _settingsStatus.value = "先连接手环，才能修改「$label」"
+                return@launch
+            }
+            try {
+                block()
+                _settingsStatus.value = "$label 已下发到手环"
+            } catch (e: Exception) {
+                Log.w(TAG, "$label 下发失败", e)
+                _settingsStatus.value = "$label 下发失败：${e.message}"
+            }
+        }
+    }
 
     private fun isLinked(): Boolean = session.authenticated.value
 

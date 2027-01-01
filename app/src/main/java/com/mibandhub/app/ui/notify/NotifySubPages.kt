@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.mibandhub.app.service.CallUsageWatcher
 import com.mibandhub.app.service.QqCallAccessibilityService
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -73,8 +74,10 @@ import com.mibandhub.app.ui.components.SubPage
 import com.mibandhub.app.ui.components.SwitchSettingRow
 import com.mibandhub.app.ui.components.rememberConfirm
 import com.mibandhub.app.ui.components.rememberStatusHint
+import com.mibandhub.app.ui.theme.Mint
 import com.mibandhub.app.ui.theme.NotifyAmber
 import com.mibandhub.app.ui.theme.PulseRed
+import com.mibandhub.app.ui.theme.StepBlue
 import com.mibandhub.app.util.minuteOfDayToClock
 
 private val DEDUPE_SECONDS = listOf(10, 30, 60, 300)
@@ -172,6 +175,81 @@ fun NotifyForwardPage(vm: NotifyViewModel, onBack: () -> Unit) {
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ---- OPPO / ColorOS 专项适配 ----
+        SectionCard(title = "OPPO / ColorOS 适配检查", accent = NotifyAmber) {
+            val bound = vm.isListenerBound()
+            val colorOs = vm.isColorOs()
+            Text(
+                if (colorOs) {
+                    "检测到 ColorOS / 一加 / realme 系系统。国产 ROM 常见「设置里已授权，但后台没真正启动监听」，" +
+                        "需要同时打开通知使用权、自启动和后台运行。"
+                } else {
+                    "当前不是 ColorOS，以下检查同样适用于其他国产 ROM 的后台保活排查。"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "① 通知使用权：" + (if (notifyPermission) "已授权" else "未授权") +
+                    "　② 监听服务：" + (if (bound) "已绑定" else "未绑定（转发不会生效）"),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (notifyPermission && bound) Mint else NotifyAmber,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { runCatching { context.startActivity(vm.notifyListenerSettingsIntent()) } },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("通知使用权")
+                }
+                OutlinedButton(
+                    onClick = { vm.openAutoStartSettings() },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("自启动 / 电池")
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "若「已授权但未绑定」：到 设置 → 应用管理 → 手环管家 允许自启动、允许后台运行、" +
+                    "关闭「睡眠待机优化」，然后重新打开本 App。8 Pro 走 SPP 时还需停掉「小米运动健康」" +
+                    "的后台连接，否则蓝牙串口会被占用。",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        val assistants = vm.voiceAssistants()
+        if (assistants.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            SectionCard(title = "手机侧语音助手", accent = StepBlue) {
+                Text(
+                    "小米手环 8 Pro 本体没有麦克风，手环上的「小爱同学」入口需要手机侧语音助手接管。" +
+                        "可以一键拉起手机上的助手，或直接在手环应用列表里保留「小爱同学」项。",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                assistants.forEach { (pkg, label) ->
+                    OutlinedButton(
+                        onClick = {
+                            if (!vm.launchVoiceAssistant(pkg)) {
+                                status.show("拉起「$label」失败，请检查该应用是否可用")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("唤醒 $label")
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
             }
         }
     }
@@ -835,6 +913,7 @@ fun NotifyCallPage(vm: NotifyViewModel, onBack: () -> Unit) {
         mutableStateOf(notificationManager?.isNotificationPolicyAccessGranted == true)
     }
     var a11yGranted by remember { mutableStateOf(isQqAccessibilityEnabled(context)) }
+    var usageGranted by remember { mutableStateOf(CallUsageWatcher.hasAccess(context)) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -865,6 +944,7 @@ fun NotifyCallPage(vm: NotifyViewModel, onBack: () -> Unit) {
     // 从系统无障碍设置返回时刷新状态
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         a11yGranted = isQqAccessibilityEnabled(context)
+        usageGranted = CallUsageWatcher.hasAccess(context)
     }
 
     SubPage("来电控制", onBack) {
@@ -892,6 +972,33 @@ fun NotifyCallPage(vm: NotifyViewModel, onBack: () -> Unit) {
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text("申请通话权限")
+                    }
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+
+        if (!a11yGranted && callThirdPartyEnabled) {
+            NoticeBanner(
+                title = "QQ 来电要开无障碍才会在响铃时提醒",
+                tone = NotifyAmber,
+                detail = "QQ 的全屏来电页不发普通通知。没开无障碍时，只能靠“使用情况访问”兜底：" +
+                    "响铃时提醒，但显示“QQ · 通话”、拿不到来电人，也不能拒接。",
+                action = {
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NotifyAmber,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("去开启 QQ 通话无障碍")
                     }
                 },
             )
@@ -978,6 +1085,11 @@ fun NotifyCallPage(vm: NotifyViewModel, onBack: () -> Unit) {
                 value = if (a11yGranted) "已开启" else "未开启",
                 valueColor = if (a11yGranted) MaterialTheme.colorScheme.onSurface else NotifyAmber,
             )
+            KeyValueRow(
+                key = "使用情况访问（免无障碍兜底）",
+                value = if (usageGranted) "已授权" else "未授权",
+                valueColor = if (usageGranted) MaterialTheme.colorScheme.onSurface else NotifyAmber,
+            )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!phoneGranted || !answerGranted) {
@@ -1029,10 +1141,24 @@ fun NotifyCallPage(vm: NotifyViewModel, onBack: () -> Unit) {
                     Text("去开启 QQ 通话无障碍")
                 }
             }
+            if (!usageGranted) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("去开使用情况访问")
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Text(
-                "QQ 来电是全屏界面，不会发通知；开启无障碍后，手环才能识别并点 QQ 的「拒绝」。" +
-                    "微信等其他会发通知的通话仍走通知按钮；通知里没有按钮时只能提醒和静音。",
+                "免无障碍兜底：不开无障碍时，通过系统「使用情况访问」观察 QQ/微信是否把来电界面" +
+                    "拉到前台，响铃即提醒。代价是显示「QQ · 通话」、拿不到来电人，也不能拒接；" +
+                    "无障碍已开启时优先用无障碍（真名 + 拒接）。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1076,6 +1202,41 @@ fun NotifyAppsPage(vm: NotifyViewModel, onBack: () -> Unit) {
     LaunchedEffect(Unit) { vm.loadInstalledApps() }
 
     SubPage("应用名单", onBack, status = status.value, statusAccent = NotifyAmber) {
+        SectionCard(title = "待办 / 提醒类应用预设", accent = Mint) {
+            Text(
+                "一键把本机已安装的滴答清单（国内版 / 国际版）、系统日历、时钟加入白名单并保留正文。" +
+                    "带时间的待办建议在滴答清单里开启「同步到系统日历」，再打开 8 Pro 设置里的" +
+                    "「同步系统日历到手环」，就能直接在手环日程里看到。",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    vm.addReminderAppsPreset { added ->
+                        status.show(
+                            if (added > 0) "已添加 $added 个提醒类应用"
+                            else "这些应用都已在名单里，或本机未安装",
+                        )
+                    }
+                },
+                enabled = !appFilterBlacklist,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("一键添加滴答清单等提醒应用")
+            }
+            if (appFilterBlacklist) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "当前是黑名单模式，请先切回白名单再使用一键预设。",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NotifyAmber,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
         SectionCard(
             title = if (appFilterBlacklist) "不转发的应用（黑名单）" else "允许转发的应用（白名单）",
             accent = NotifyAmber,

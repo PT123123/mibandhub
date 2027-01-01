@@ -18,6 +18,9 @@
     <string name="widget_sleep_hr_label">睡眠与心率</string>
     <string name="widget_sleep_hr_desc">睡眠时长和近 24 小时心率曲线</string>
     <string name="widget_sleep_detail_label">昨晚睡眠</string>
+    <!-- 桌面图标下面那行控件名（launcher 画的，不是控件内部文字）。2×2 不需要
+         「昨晚睡眠」四个字，用最短的「睡眠」；控件内部文字由 layout 自己决定。 -->
+    <string name="widget_sleep_detail_name">睡眠</string>
     <string name="widget_sleep_detail_desc">昨晚睡了多久、几点入睡几点醒；拉伸到 1×2 / 2×2 还能看到得分和分期详情</string>
 
     <!-- 长按应用图标菜单里的静态快捷方式（res/xml/shortcuts.xml）。

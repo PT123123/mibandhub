@@ -526,6 +526,55 @@ class NotifyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * 滴答清单等待办/提醒类应用一键预设：只把手机上真装了的加进白名单并保留正文。
+     * 带时间的待办建议再开「同步到系统日历」+ 8 Pro「同步系统日历到手环」。
+     */
+    fun addReminderAppsPreset(onDone: (Int) -> Unit) = launch {
+        val pm = getApplication<Application>().packageManager
+        val candidates = listOf(
+            "cn.ticktick.task", "com.ticktick.task",
+            "com.android.calendar", "com.google.android.calendar",
+            "com.android.deskclock", "com.google.android.deskclock",
+        )
+        val current = prefs.appRules.first().toMutableList()
+        var added = 0
+        for (pkg in candidates) {
+            if (current.any { it.packageName == pkg }) continue
+            val label = runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            }.getOrNull() ?: continue
+            current.add(AppRule(pkg, label, enabled = true, showDetail = true))
+            added++
+        }
+        if (added > 0) prefs.setAppRules(current)
+        withContext(Dispatchers.Main) { onDone(added) }
+    }
+
+    /** 本机已安装的手机侧语音助手（小爱同学 / OPPO 小布）。 */
+    fun voiceAssistants(): List<Pair<String, String>> {
+        val pm = getApplication<Application>().packageManager
+        return listOf(
+            "com.miui.voiceassist" to "小爱同学",
+            "com.heytap.speechassist" to "小布助手",
+        ).filter { (pkg, _) -> runCatching { pm.getApplicationInfo(pkg, 0) }.isSuccess }
+    }
+
+    /** 拉起手机侧语音助手；手环 8 Pro 没有麦克风，需要由手机侧接管语音。 */
+    fun launchVoiceAssistant(pkg: String): Boolean {
+        val app = getApplication<Application>()
+        val intent = app.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { app.startActivity(intent) }.isSuccess
+    }
+
+    /** 通知监听服务是否真的被系统绑定（ColorOS 假授权检测）。 */
+    fun isListenerBound(): Boolean = NotifyPermissionReminder.isListenerBound()
+
+    fun isColorOs(): Boolean = Build.MANUFACTURER.lowercase(Locale.ROOT).let {
+        it.contains("oppo") || it.contains("oneplus") || it.contains("realme")
+    }
+
+    /**
      * 「最近推送」条目对应的包名：新记录自带 packageName；老记录只有应用名，
      * 按已加载的安装应用列表按名反查（查不到返回 null，界面就不显示快捷按钮）。
      */

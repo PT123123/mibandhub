@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -59,8 +60,10 @@ import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mibandhub.app.data.BatterySample
 import com.mibandhub.app.data.HealthConnectSleepSource
+import com.mibandhub.app.data.PairedDevice
 import com.mibandhub.app.proto.BandSettings
 import com.mibandhub.app.service.SleepSyncPhase
+import com.mibandhub.app.service.WeatherSyncPhase
 import com.mibandhub.app.ui.components.ConfirmHost
 import com.mibandhub.app.ui.components.DragReorderList
 import com.mibandhub.app.ui.components.FilterChipRow
@@ -181,10 +184,37 @@ fun DeviceConnectPage(vm: DeviceViewModel, onBack: () -> Unit) {
 /** 电量记录子页面：最新读数 + 掉电速度 + 逐条时间点。 */
 @Composable
 fun DeviceBatteryPage(vm: DeviceViewModel, onBack: () -> Unit) {
-    val batteryHistory by vm.batteryHistory.collectAsStateWithLifecycle()
+    val devices by vm.devices.collectAsStateWithLifecycle()
+    val activeMac by vm.activeMac.collectAsStateWithLifecycle()
+    val allHistory by vm.batteryHistoryAll.collectAsStateWithLifecycle()
+
+    // 电量百分比是每台设备自己的，不合并展示：默认看当前设备，可切到别的设备或历史数据
+    val options = remember(devices, allHistory) {
+        buildList {
+            devices.forEach { add(it.mac to it.name) }
+            if (allHistory.any { it.deviceId.isBlank() }) add("" to "历史数据")
+        }
+    }
+    var picked by remember { mutableStateOf<String?>(null) }
+    val selectedId = picked?.takeIf { p -> options.any { it.first == p } }
+        ?: activeMac?.takeIf { m -> options.any { it.first == m } }
+        ?: options.firstOrNull()?.first
+        ?: ""
+    val batteryHistory = remember(allHistory, selectedId) {
+        allHistory.filter { it.deviceId == selectedId }
+    }
 
     SubPage("电量记录", onBack) {
         SectionCard(title = "电量记录", accent = Mint) {
+            if (options.size > 1) {
+                FilterChipRow(
+                    options = options.map { it.second },
+                    selectedIndex = options.indexOfFirst { it.first == selectedId }.coerceAtLeast(0),
+                    accent = Mint,
+                    onSelect = { picked = options[it].first },
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             val latest = batteryHistory.lastOrNull()
             if (latest == null) {
                 Text(
@@ -242,6 +272,16 @@ fun DeviceSyncPage(vm: DeviceViewModel, onBack: () -> Unit) {
     val paired by vm.paired.collectAsStateWithLifecycle()
     val sleepSync by vm.sleepSync.collectAsStateWithLifecycle()
     val sleepMonitoring by vm.sleepMonitoring.collectAsStateWithLifecycle()
+    val authenticated by vm.authenticated.collectAsStateWithLifecycle()
+    val weatherEnabled by vm.weatherEnabled.collectAsStateWithLifecycle()
+    val weatherCity by vm.weatherCity.collectAsStateWithLifecycle()
+    val weatherLastAt by vm.weatherLastAt.collectAsStateWithLifecycle()
+    val weatherLastSummary by vm.weatherLastSummary.collectAsStateWithLifecycle()
+    val weatherSync by vm.weatherSync.collectAsStateWithLifecycle()
+    val deviceKind by vm.deviceKind.collectAsStateWithLifecycle()
+    val sleepSlotBridge by vm.sleepSlotBridge.collectAsStateWithLifecycle()
+    val sleepSlotSummary by vm.sleepSlotSummary.collectAsStateWithLifecycle()
+    var cityDraft by remember(weatherCity) { mutableStateOf(weatherCity) }
     val confirm = rememberConfirm()
     val status = rememberStatusHint()
     val scope = rememberCoroutineScope()
@@ -417,6 +457,135 @@ fun DeviceSyncPage(vm: DeviceViewModel, onBack: () -> Unit) {
             ) {
                 Text("从健康连接导入")
             }
+        }
+
+        // ---- 天气：手环天气页的数据来源（华米 / 小米 Vela 两套协议都支持）----
+        SectionCard(title = "天气", accent = Mint) {
+            Text(
+                "手环天气页显示「连接 APP 更新天气」，是因为它还没收到过手机推的天气。" +
+                    "打开同步后，连上手环会自动下发当前天气和未来 6 天预报，之后约每 30 分钟刷新一次。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            SwitchSettingRow(
+                title = "天气同步",
+                subtitle = "留空城市时按网络出口 IP 自动定位（约到城市级）",
+                checked = weatherEnabled,
+                onCheckedChange = { enabled ->
+                    vm.setWeatherEnabled(enabled)
+                    status.show(if (enabled) "已开启天气同步" else "已关闭天气同步")
+                },
+                accent = Mint,
+            )
+            if (weatherEnabled) {
+                HorizontalDivider(
+                    Modifier.padding(vertical = 10.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                )
+                when (val phase = weatherSync) {
+                    is WeatherSyncPhase.Syncing -> Text(
+                        "正在取天气并下发…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StepBlue,
+                    )
+                    is WeatherSyncPhase.Done -> Text(
+                        if (phase.pushed) {
+                            "已推送：${phase.summary} · ${formatDateTime(weatherLastAt)}"
+                        } else {
+                            "已获取：${phase.summary}（未连接手环，连上后自动推送）"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Mint,
+                    )
+                    is WeatherSyncPhase.Failed -> Text(
+                        "更新失败：${phase.message}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PulseRed,
+                    )
+                    WeatherSyncPhase.Idle -> Text(
+                        if (weatherLastAt > 0) {
+                            "上次推送：${weatherLastSummary ?: "—"} · ${formatDateTime(weatherLastAt)}"
+                        } else {
+                            "还没推送过天气 —— 连接手环后会自动推一次"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = cityDraft,
+                    onValueChange = { cityDraft = it },
+                    label = { Text("城市（留空自动定位）") },
+                    placeholder = { Text("如：广州") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            vm.setWeatherCity(cityDraft)
+                            status.show(if (cityDraft.isBlank()) "已改为自动定位" else "城市已保存：${cityDraft.trim()}")
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("保存城市")
+                    }
+                    Button(
+                        onClick = { vm.refreshWeather() },
+                        enabled = weatherSync !is WeatherSyncPhase.Syncing,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(if (weatherSync is WeatherSyncPhase.Syncing) "更新中…" else "立即更新天气")
+                    }
+                }
+                if (!authenticated) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "当前没连手环：点「立即更新天气」只会把天气取回来给你确认；" +
+                            "连上后会自动下发到手环。",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        // ---- 自定义表盘睡眠借槽：把昨睡 / 今起送到表盘（华米手环 5 专属）----
+        if (deviceKind.isHuami) {
+        SectionCard(title = "表盘睡眠借槽", accent = Mint) {
+            Text(
+                "Mi Band 5 表盘格式没有睡眠数据块。打开后，每次睡眠同步会把最新一夜的" +
+                    "「昨睡」写进日落时间槽、「今起」写进最后一个闹钟槽（9 号），" +
+                    "自定义表盘即可动态显示这两行。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            SwitchSettingRow(
+                title = "借槽显示昨睡 / 今起",
+                subtitle = "代价：占用 9 号闹钟槽（每天在「今起」时间振动），手环日出日落页的日落会显示昨睡时间",
+                checked = sleepSlotBridge,
+                onCheckedChange = { enabled ->
+                    vm.setSleepSlotBridge(enabled)
+                    status.show(if (enabled) "已开启表盘睡眠借槽" else "已关闭表盘睡眠借槽")
+                },
+                accent = Mint,
+            )
+            if (sleepSlotBridge && sleepSlotSummary != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "上次下发：$sleepSlotSummary",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Mint,
+                )
+            }
+        }
         }
     }
 
@@ -896,78 +1065,111 @@ fun DeviceWidgetPage(onBack: () -> Unit) {
     }
 }
 
-/** 配对子页面：重新配对 / 忘记此设备（忘记要再确认一次）。 */
+/** 配对子页面：我的设备（多设备切换 / 添加 / 忘记）/ 修改当前设备。 */
 @Composable
 fun DevicePairPage(vm: DeviceViewModel, onPair: () -> Unit, onBack: () -> Unit) {
-    val paired by vm.paired.collectAsStateWithLifecycle()
+    val devices by vm.devices.collectAsStateWithLifecycle()
+    val activeMac by vm.activeMac.collectAsStateWithLifecycle()
     val authKey by vm.authKey.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val confirm = rememberConfirm()
 
-    SubPage("配对", onBack) {
-        SectionCard(title = "配对", accent = PulseRed) {
+    SubPage("设备管理", onBack) {
+        SectionCard(title = "我的设备", accent = PulseRed) {
             Text(
-                if (paired) {
-                    "换了新手机，或者密钥填错了，都从这里改。密钥绑的是小米账号 + 手环，" +
-                        "换机后原样填回来就行，不必重新取。"
-                } else {
-                    "填入手环的 MAC 与 AuthKey 即可开始使用。"
-                },
+                "可以同时配对多台手环（例如手环 5 + 手环 8 Pro）。当前设备负责自动连接、心率测量和通知转发；" +
+                    "睡眠 / 心率 / 电量数据按设备分开保存，睡眠页和心率页可以看「全部」或筛选单台，电量页按设备查看。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (paired) {
-                Spacer(Modifier.height(8.dp))
-                KeyValueRow(
-                    "当前密钥",
-                    com.mibandhub.app.data.Pairing.maskAuthKey(authKey),
-                    valueColor = Mint,
-                )
-            }
             Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = onPair,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (paired) {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                    contentColor = if (paired) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onPrimary
-                    },
-                ),
-            ) {
-                Text(if (paired) "重新配对" else "填 MAC 与 AuthKey")
-            }
 
-            if (paired) {
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
+            devices.forEachIndexed { index, device ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        Modifier.padding(vertical = 8.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                    )
+                }
+                val isActive = device.mac == activeMac
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            device.name + if (isActive) " · 当前" else "",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isActive) Mint else MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "${device.kind.label} · ${device.mac}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "密钥 ${com.mibandhub.app.data.Pairing.maskAuthKey(device.authKey)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (!isActive) {
+                        TextButton(onClick = { vm.switchDevice(device.mac) }) {
+                            Text("设为当前", color = Mint)
+                        }
+                    }
+                    TextButton(onClick = {
                         confirm.ask(
-                            title = "忘记这台手环？",
-                            message = "会删掉本机存的 MAC 和 AuthKey。手环本身不受影响，" +
-                                "测量记录也会保留；下次要用得重新配对。",
+                            title = "忘记「${device.name}」？",
+                            message = "会删掉本机存的这台手环的 MAC 和 AuthKey。手环本身不受影响，" +
+                                "已经同步的历史数据也会保留；下次要用得重新配对。",
                             confirmLabel = "忘记",
                             accent = PulseRed,
                         ) {
-                            scope.launch { vm.forgetDevice() }
+                            scope.launch { vm.forgetDevice(device.mac) }
                         }
+                    }) {
+                        Text("忘记", color = PulseRed)
+                    }
+                }
+            }
+
+            if (devices.isEmpty()) {
+                Text(
+                    "还没配对任何手环。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    vm.beginPairing(true)
+                    onPair()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text("添加新设备")
+            }
+
+            if (activeMac != null) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        vm.beginPairing(false)
+                        onPair()
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = PulseRed.copy(alpha = 0.14f),
-                        contentColor = PulseRed,
-                    ),
                 ) {
-                    Text("忘记此设备")
+                    Text("修改当前设备（密钥 / 名称）")
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "当前设备密钥：${com.mibandhub.app.data.Pairing.maskAuthKey(authKey)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

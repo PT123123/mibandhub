@@ -45,6 +45,13 @@ import com.mibandhub.app.ui.device.DeviceShortcutPage
 import com.mibandhub.app.ui.device.DeviceSyncPage
 import com.mibandhub.app.ui.device.DeviceViewModel
 import com.mibandhub.app.ui.device.DeviceWidgetPage
+import com.mibandhub.app.data.DeviceKind
+import com.mibandhub.app.ui.device.DeviceXiaomiAlarmPage
+import com.mibandhub.app.ui.device.DeviceXiaomiHealthPage
+import com.mibandhub.app.ui.device.DeviceXiaomiMediaPage
+import com.mibandhub.app.ui.device.DeviceXiaomiMenuPage
+import com.mibandhub.app.ui.device.DeviceXiaomiReminderPage
+import com.mibandhub.app.ui.device.XiaomiWatchFaceScreen
 import com.mibandhub.app.ui.device.PairingScreen
 import com.mibandhub.app.ui.heart.HeartRateScreen
 import com.mibandhub.app.ui.heart.HeartRateViewModel
@@ -105,11 +112,30 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
     // 用户打开 App（包括点响铃通知进来）也能立刻关掉声音。
     val findPhoneActive by FindPhoneAlert.active.collectAsStateWithLifecycle()
 
+    // 设备页的状态提到这里：配对页和设备页要共用同一份配对信息，
+    // 在配对页存完回到设备页，那页已经是新数据了，不需要手动刷新。
+    val deviceVm: DeviceViewModel = viewModel()
+
+    // 当前配对型号：手环 5 和 8 Pro 各有独立的表盘页，路由分开，互不替换。
+    val deviceKind by deviceVm.deviceKind.collectAsStateWithLifecycle()
+    val tabs = Tabs.map { tab ->
+        if (tab.route == "watchface" && deviceKind == DeviceKind.MI_BAND_8_PRO) {
+            tab.copy(route = "watchface-xiaomi")
+        } else {
+            tab
+        }
+    }
+
     // 桌面控件点击：MainActivity 收到 onNewIntent 后更新 externalRoute，
     // 这里按底部导航的标准导航参数切过去（pop 到起点不叠历史）。
     LaunchedEffect(externalRoute) {
         if (externalRoute != null) {
-            nav.navigate(externalRoute) {
+            val route = if (externalRoute == "watchface" && deviceKind == DeviceKind.MI_BAND_8_PRO) {
+                "watchface-xiaomi"
+            } else {
+                externalRoute
+            }
+            nav.navigate(route) {
                 popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                 launchSingleTop = true
                 restoreState = true
@@ -129,10 +155,6 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
 
     // 市场页：目录拉取和下载进度不该随着页面推入/弹出被销毁重建。
     val marketVm: MarketViewModel = viewModel()
-
-    // 设备页的状态提到这里：配对页和设备页要共用同一份配对信息，
-    // 在配对页存完回到设备页，那页已经是新数据了，不需要手动刷新。
-    val deviceVm: DeviceViewModel = viewModel()
 
     // 睡眠页：历史在 DataStore 里，VM 负责首次播种与读取；提到这里切 tab 不丢筛选状态
     val sleepVm: SleepViewModel = viewModel()
@@ -156,7 +178,7 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
                 containerColor = MaterialTheme.colorScheme.surface,
                 tonalElevation = 0.dp,
             ) {
-                Tabs.forEach { tab ->
+                tabs.forEach { tab ->
                     // 子页面（notify-forward / device-band 这类）也算在所属 tab 上：
                     // 推进子页面后底栏仍然高亮那一格，不然会以为自己哪儿都不在。
                     val selected = current?.hierarchy?.any {
@@ -188,7 +210,10 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
     ) { inner ->
         NavHost(
             navController = nav,
-            startDestination = initialRoute ?: "home",
+            startDestination = when {
+                initialRoute == "watchface" && deviceKind == DeviceKind.MI_BAND_8_PRO -> "watchface-xiaomi"
+                else -> initialRoute ?: "home"
+            },
             modifier = Modifier.padding(inner),
         ) {
             composable("home") { HomeScreen(homeVm) }
@@ -215,11 +240,16 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
                     onBack = { nav.popBackStack() },
                 )
             }
+            // 小米手环 5 原有表盘页：内置华米 .bin 目录 + 市场，保持独立。
             composable("watchface") {
                 WatchFaceScreen(
                     vm = watchFaceVm,
                     onOpenMarket = { nav.navigate("market") { launchSingleTop = true } },
                 )
+            }
+            // 小米手环 8 Pro 专属表盘页：手环侧表盘列表 / 切换 / 删除 / 安装。
+            composable("watchface-xiaomi") {
+                XiaomiWatchFaceScreen(deviceVm)
             }
             // 市场页不是 tab，从表盘页推上来（和配对页同一个模式）。
             // watchFaceVm 一起传：卡片上的「安装」直接走表盘那条下发流程。
@@ -255,6 +285,12 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
                     onBack = { nav.popBackStack() },
                 )
             }
+            // 小米手环 8 Pro 专属：闹钟 / 设置 / 媒体控制 / 应用列表
+            composable(DeviceRoutes.XIAOMI_ALARM) { DeviceXiaomiAlarmPage(deviceVm) { nav.popBackStack() } }
+            composable(DeviceRoutes.XIAOMI_REMINDER) { DeviceXiaomiReminderPage(deviceVm) { nav.popBackStack() } }
+            composable(DeviceRoutes.XIAOMI_HEALTH) { DeviceXiaomiHealthPage(deviceVm) { nav.popBackStack() } }
+            composable(DeviceRoutes.XIAOMI_MEDIA) { DeviceXiaomiMediaPage(deviceVm) { nav.popBackStack() } }
+            composable(DeviceRoutes.XIAOMI_MENU) { DeviceXiaomiMenuPage(deviceVm) { nav.popBackStack() } }
             // 配对表单不是独立 tab，从配对子页面推上来；存完就 pop 回去。
             composable(DeviceRoutes.PAIRING_FORM) {
                 PairingScreen(deviceVm, onDone = { nav.popBackStack() })

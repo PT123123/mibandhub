@@ -53,6 +53,13 @@ object DeviceRoutes {
     const val WIDGET = "device-widget"
     const val PAIR = "device-pair"
 
+    // ---- 小米手环 8 Pro 专属 ----
+    const val XIAOMI_ALARM = "device-xiao-alarm"
+    const val XIAOMI_REMINDER = "device-xiao-reminder"
+    const val XIAOMI_HEALTH = "device-xiao-health"
+    const val XIAOMI_MEDIA = "device-xiao-media"
+    const val XIAOMI_MENU = "device-xiao-menu"
+
     /** 配对表单页（填 MAC / AuthKey 的那一页）。 */
     const val PAIRING_FORM = "pairing"
 }
@@ -83,6 +90,8 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
     val remindOnConnect by vm.remindOnConnect.collectAsStateWithLifecycle()
     val remindLowBattery by vm.remindLowBattery.collectAsStateWithLifecycle()
     val remindFullyCharged by vm.remindFullyCharged.collectAsStateWithLifecycle()
+    val deviceKind by vm.deviceKind.collectAsStateWithLifecycle()
+    val devices by vm.devices.collectAsStateWithLifecycle()
 
     val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -231,12 +240,27 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
         }
 
         Spacer(Modifier.height(12.dp))
-        Text(
-            "下面每一项都要点进去才改得到 —— 目录上只显示当前状态。",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (deviceKind.isHuami) {
+            Text(
+                "下面每一项都要点进去才改得到 —— 目录上只显示当前状态。",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                "当前型号：${deviceKind.label} —— 下面的「8 Pro 专属」提供闹钟、查找手环、" +
+                    "媒体控制、8 Pro 设置、应用列表与表盘；手环 5 的华米设置不适用。",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(10.dp))
+
+        // ---- 小米手环 8 Pro 专属入口（仅 8 Pro 显示）----
+        if (deviceKind == com.mibandhub.app.data.DeviceKind.MI_BAND_8_PRO) {
+            XiaomiFeatureGrid(vm, onNavigate)
+            Spacer(Modifier.height(12.dp))
+        }
 
         // ---- 连接 ----
         NavRow(
@@ -267,34 +291,36 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
         )
         Spacer(Modifier.height(10.dp))
 
-        // ---- 手环设置 ----
-        NavRow(
-            title = "手环设置",
-            subtitle = "佩戴手 / 抬腕亮屏 / 勿扰 / 夜间模式，连上后整套下发",
-            accent = Mint,
-            onClick = { onNavigate(DeviceRoutes.BAND) },
-        )
-        Spacer(Modifier.height(10.dp))
+        if (deviceKind.isHuami) {
+            // ---- 手环设置 ----
+            NavRow(
+                title = "手环设置",
+                subtitle = "佩戴手 / 抬腕亮屏 / 勿扰 / 夜间模式，连上后整套下发",
+                accent = Mint,
+                onClick = { onNavigate(DeviceRoutes.BAND) },
+            )
+            Spacer(Modifier.height(10.dp))
 
-        // ---- 菜单顺序 ----
-        NavRow(
-            title = "菜单顺序",
-            subtitle = "手环上划菜单的显示顺序，长按拖动排序",
-            badge = "${menuOrder.size} 项",
-            accent = StepBlue,
-            onClick = { onNavigate(DeviceRoutes.MENU) },
-        )
-        Spacer(Modifier.height(10.dp))
+            // ---- 菜单顺序 ----
+            NavRow(
+                title = "菜单顺序",
+                subtitle = "手环上划菜单的显示顺序，长按拖动排序",
+                badge = "${menuOrder.size} 项",
+                accent = StepBlue,
+                onClick = { onNavigate(DeviceRoutes.MENU) },
+            )
+            Spacer(Modifier.height(10.dp))
 
-        // ---- 快捷方式 ----
-        NavRow(
-            title = "快捷方式",
-            subtitle = "表盘左右滑显示的快捷卡片，长按拖动排序",
-            badge = "${shortcutOrder.size} 项",
-            accent = NotifyAmber,
-            onClick = { onNavigate(DeviceRoutes.SHORTCUT) },
-        )
-        Spacer(Modifier.height(10.dp))
+            // ---- 快捷方式 ----
+            NavRow(
+                title = "快捷方式",
+                subtitle = "表盘左右滑显示的快捷卡片，长按拖动排序",
+                badge = "${shortcutOrder.size} 项",
+                accent = NotifyAmber,
+                onClick = { onNavigate(DeviceRoutes.SHORTCUT) },
+            )
+            Spacer(Modifier.height(10.dp))
+        }
 
         // ---- 手机提醒 ----
         NavRow(
@@ -317,12 +343,13 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
 
         // ---- 配对 ----
         NavRow(
-            title = "配对",
+            title = "设备管理",
             subtitle = if (paired) {
-                "已配对 · ${Pairing.maskAuthKey(authKey)}"
+                "已配对 ${devices.size} 台 · 当前 ${Pairing.maskAuthKey(authKey)}"
             } else {
                 "未配对 · 填入 MAC 与 AuthKey"
             },
+            badge = if (devices.size > 0) "${devices.size} 台" else null,
             accent = PulseRed,
             onClick = { onNavigate(DeviceRoutes.PAIR) },
         )

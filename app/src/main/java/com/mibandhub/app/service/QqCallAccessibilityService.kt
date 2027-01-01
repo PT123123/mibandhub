@@ -4,9 +4,33 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+
+/** 来电页的拒接/接听按钮文字（文件级，纯匹配逻辑可单测）。 */
+private val REJECT_TEXTS = listOf("拒绝", "拒接", "挂断")
+private val ANSWER_TEXTS = listOf("接听", "接通")
+
+/**
+ * 一组可见文字里是否同时出现「接听」和「拒绝/挂断」。
+ *
+ * 用来在不认识 Activity 名（QQ 换版本 / 来电是应用内浮层）时识别来电页：
+ * 普通聊天和列表页不会同时给出这两个动作。识别到之后仍走原来的链路，
+ * 拒接就是点屏幕上的「拒绝」。
+ */
+internal fun hasCallButtonLabels(labels: List<String>): Boolean {
+    var answer = false
+    var reject = false
+    for (raw in labels) {
+        val label = raw.lowercase()
+        if (!answer && ANSWER_TEXTS.any { label.contains(it) }) answer = true
+        if (!reject && REJECT_TEXTS.any { label.contains(it) }) reject = true
+        if (answer && reject) return true
+    }
+    return false
+}
 
 /**
  * QQ / TIM 全屏来电的无障碍桥。
@@ -42,7 +66,14 @@ class QqCallAccessibilityService : AccessibilityService() {
          */
         private const val INVITE_END_VERIFY_MS = 1200L
 
-        private val REJECT_TEXTS = listOf("拒绝", "拒接", "挂断")
+        /**
+         * 「按界面文字探测来电页」的节流间隔。
+         *
+         * 浮层式来电不一定有新的窗口事件，只能跟在内容变化里找；但 QQ 前台时内容
+         * 变化很密（消息、动画），每次都遍历整棵无障碍树太费，800ms 一次足够。
+         */
+        private const val INVITE_PROBE_INTERVAL_MS = 800L
+
         private val IGNORED_TEXTS = setOf(
             "拒绝", "拒接", "挂断", "接听", "视频通话", "语音通话", "邀请你视频通话",
             "邀请你语音通话", "邀请你", "QQ", "TIM", "通话", "视频", "语音",
@@ -62,6 +93,12 @@ class QqCallAccessibilityService : AccessibilityService() {
 
     /** 待执行的结束验证；null = 没有在等的。 */
     private var endVerify: Runnable? = null
+
+    /** 上次按界面文字探测来电页的时间（节流用）。 */
+    private var lastInviteProbeAt = 0L
+
+    /** 上一次打日志的 QQ 窗口类名，避免同一类刷屏。 */
+    private var lastLoggedWindowClass = ""
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -87,53 +124,129 @@ class QqCallAccessibilityService : AccessibilityService() {
 
         when (e.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                logWindowClassIfUseful(cls)
                 if (isInviteActivity(cls)) {
                     // 来电页窗口还在（或又回来了）：挂起的结束验证作废
-                    endVerify?.let { mainHandler.removeCallbacks(it) }
-                    endVerify = null
-                    if (!inviteVisible) {
-                        inviteVisible = true
-                        rejected = false
-                        lastLabel = ""
-                        val label = readCaller().ifBlank { FALLBACK_LABEL }
-                        lastLabel = label
-                        CallBridge.get(applicationContext)
-                            .notifyAccessibilityCallStarted(label) { clickReject() }
-                        Log.d(TAG, "识别到 QQ 来电页 -> $label")
-                    } else {
-                        updateLabel()
-                    }
+                    cancelEndVerify()
+                    if (!inviteVisible) beginInvite("来电 Activity") else updateLabel()
+                } else if (!inviteVisible && looksLikeInviteUi()) {
+                    // Activity 名对不上（QQ 版本差异，或来电是应用内浮层）：
+                    // 按「接听 + 拒绝」两个按钮兜底识别。
+                    cancelEndVerify()
+                    beginInvite("界面文字")
                 } else if (inviteVisible && endVerify == null) {
                     // 另一个 QQ 窗口盖上来了 —— 来电页自己的 Toast/弹窗最常见，它们
                     // 不代表来电页关了。延迟验证：到点后窗口列表里还有来电页就继续，
                     // 真没了才算结束（见 INVITE_END_VERIFY_MS 注释）。
-                    val verify = Runnable {
-                        endVerify = null
-                        if (!inviteVisible) return@Runnable
-                        if (inviteWindowStillUp()) {
-                            Log.d(TAG, "QQ 来电页仍在（窗口验证通过），继续")
-                            return@Runnable
-                        }
-                        inviteVisible = false
-                        rejected = false
-                        CallBridge.get(applicationContext).notifyAccessibilityCallEnded()
-                        Log.d(TAG, "QQ 来电页结束（窗口验证后）：$cls")
-                    }
-                    endVerify = verify
-                    mainHandler.postDelayed(verify, INVITE_END_VERIFY_MS)
+                    scheduleEndVerify(cls)
                 }
             }
 
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                // 内容变化事件的 className 往往是子 View，不能拿它判断 Activity；
-                // 只要来电页还在，就尝试更新联系人名字。
-                if (inviteVisible && !rejected) updateLabel()
+                // 内容变化事件的 className 往往是子 View，不能拿它判断 Activity。
+                if (!inviteVisible) {
+                    // 浮层式来电不一定有窗口状态变化，只在内容变化里按文字探测。
+                    probeInviteByText()
+                } else if (!rejected) {
+                    updateLabel()
+                }
             }
         }
     }
 
     private fun isInviteActivity(cls: String): Boolean =
         cls == QQ_INVITE_ACTIVITY || cls.contains("InviteActivity")
+
+    /** 首次识别到来电页：通知 CallBridge 推手环来电页，并记下来电人。 */
+    private fun beginInvite(reason: String) {
+        inviteVisible = true
+        rejected = false
+        lastLabel = ""
+        val label = readCaller().ifBlank { FALLBACK_LABEL }
+        lastLabel = label
+        CallBridge.get(applicationContext)
+            .notifyAccessibilityCallStarted(label) { clickReject() }
+        Log.d(TAG, "识别到 QQ 来电页（$reason）-> $label")
+    }
+
+    private fun cancelEndVerify() {
+        endVerify?.let { mainHandler.removeCallbacks(it) }
+        endVerify = null
+    }
+
+    /** 别的 QQ 窗口盖上来后延迟验证：来电页真的没了才判定结束。 */
+    private fun scheduleEndVerify(cls: String) {
+        val verify = Runnable {
+            endVerify = null
+            if (!inviteVisible) return@Runnable
+            if (inviteWindowStillUp()) {
+                Log.d(TAG, "QQ 来电页仍在（窗口验证通过），继续")
+                return@Runnable
+            }
+            inviteVisible = false
+            rejected = false
+            CallBridge.get(applicationContext).notifyAccessibilityCallEnded()
+            Log.d(TAG, "QQ 来电页结束（窗口验证后）：$cls")
+        }
+        endVerify = verify
+        mainHandler.postDelayed(verify, INVITE_END_VERIFY_MS)
+    }
+
+    /** 内容变化里的文字探测（带节流，见 [INVITE_PROBE_INTERVAL_MS]）。 */
+    private fun probeInviteByText() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastInviteProbeAt < INVITE_PROBE_INTERVAL_MS) return
+        lastInviteProbeAt = now
+        if (looksLikeInviteUi()) beginInvite("界面文字")
+    }
+
+    /**
+     * 不依赖 Activity 名的兜底判断：屏幕上同时存在「接听」和「拒绝/挂断」两个按钮。
+     * 普通聊天/列表页不会同时给出这两个动作，误报概率很低；命中后走同一条
+     * 来电推送链路（拒接仍是点屏幕上的「拒绝」）。
+     */
+    private fun looksLikeInviteUi(): Boolean {
+        val roots = runCatching {
+            val list = ArrayList<AccessibilityNodeInfo>()
+            windows?.forEach { w -> w.root?.let { list.add(it) } }
+            list
+        }.getOrElse { ArrayList() }
+        if (roots.isEmpty()) rootInActiveWindow?.let { roots.add(it) }
+        // 单个窗口的节点树可能已经失效（抛 IllegalStateException），
+        // 不能让它把整个探测/无障碍服务带崩。
+        return roots.any { root -> runCatching { hasCallButtons(root) }.getOrDefault(false) }
+    }
+
+    private fun hasCallButtons(root: AccessibilityNodeInfo?): Boolean {
+        val labels = ArrayList<String>()
+
+        fun walk(node: AccessibilityNodeInfo?) {
+            node ?: return
+            if (node.isVisibleToUser) {
+                val label = buildString {
+                    node.text?.toString()?.let { append(it) }
+                    append(' ')
+                    node.contentDescription?.toString()?.let { append(it) }
+                }
+                if (label.isNotBlank()) labels.add(label)
+            }
+            for (i in 0 until node.childCount) walk(node.getChild(i))
+        }
+
+        walk(root)
+        return hasCallButtonLabels(labels)
+    }
+
+    /** 只记录「像通话」的窗口类，方便用户反馈时直接从 logcat 看出 QQ 换没换 Activity。 */
+    private fun logWindowClassIfUseful(cls: String) {
+        if (cls.isBlank() || cls == lastLoggedWindowClass) return
+        val lower = cls.lowercase()
+        val useful = lower.contains("invite") || lower.contains("av.ui") ||
+            lower.contains("avactivity") || lower.contains("call")
+        if (!useful) return
+        lastLoggedWindowClass = cls
+        Log.d(TAG, "QQ 窗口类：$cls")
+    }
 
     private fun updateLabel() {
         val label = readCaller()
@@ -147,16 +260,16 @@ class QqCallAccessibilityService : AccessibilityService() {
         Log.d(TAG, "来电人更新 -> $label")
     }
 
-    /** 来电页窗口是否还活着（窗口列表里能找到它，被自己的 Toast/弹窗盖住也算活着）。 */
+    /** 来电页窗口是否还活着（被自己的 Toast/弹窗盖住也算活着）。 */
     private fun inviteWindowStillUp(): Boolean {
-        runCatching {
-            windows?.let { ws ->
-                return ws.any { isInviteActivity(it.root?.className?.toString().orEmpty()) }
-            }
-        }
-        // 拿不到窗口列表时退回当前活跃窗口；连它都没有就按「已关闭」处理
-        val root = rootInActiveWindow ?: return false
-        return isInviteActivity(root.className?.toString().orEmpty())
+        val byClass = runCatching {
+            windows?.any { isInviteActivity(it.root?.className?.toString().orEmpty()) } ?: false
+        }.getOrDefault(false)
+        if (byClass) return true
+        // 当前窗口的类名也可能是来电 Activity（拿不到窗口列表时的兜底）
+        if (isInviteActivity(rootInActiveWindow?.className?.toString().orEmpty())) return true
+        // Activity 名对不上 / 来电是浮层：只要「接听 + 拒绝」还在，就说明来电页还在
+        return looksLikeInviteUi()
     }
 
     /** 点击 QQ 来电页上的「拒绝」。由手环按键回调触发。 */
@@ -250,6 +363,7 @@ class QqCallAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        Log.d(TAG, "无障碍服务已断开")
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

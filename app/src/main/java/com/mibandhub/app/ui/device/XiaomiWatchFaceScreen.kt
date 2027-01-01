@@ -1,0 +1,510 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.mibandhub.app.ui.device
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInfo
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfacePreviewStore
+import com.mibandhub.app.ui.components.ConfirmHost
+import com.mibandhub.app.ui.components.KeyValueRow
+import com.mibandhub.app.ui.components.NoticeBanner
+import com.mibandhub.app.ui.components.SectionCard
+import com.mibandhub.app.ui.components.rememberConfirm
+import com.mibandhub.app.ui.theme.Mint
+import com.mibandhub.app.ui.theme.NotifyAmber
+import com.mibandhub.app.ui.theme.PulseRed
+import com.mibandhub.app.ui.theme.StepBlue
+
+/**
+ * 小米手环 8 Pro 专属表盘页（与手环 5 的华米表盘页各自独立，互不替换）。
+ *
+ * 8 Pro 的表盘是另一种容器（`5A A5` 头 + 数字 id + 内嵌预览图），协议是
+ * Gadgetbridge 的 XiaomiWatchfaceService：列表 / 切换 / 删除走 Command type=4，
+ * 安装是先 installStart、再 DataUpload（type=22）在数据通道分片上传。
+ */
+@Composable
+fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
+    val watchfaces by vm.xiaoWatchfaces.collectAsStateWithLifecycle()
+    val connected by vm.connected.collectAsStateWithLifecycle()
+    val status by vm.settingsStatus.collectAsStateWithLifecycle()
+    val picked by vm.pickedWatchface.collectAsStateWithLifecycle()
+    val fileError by vm.watchfaceFileError.collectAsStateWithLifecycle()
+    val installState by vm.xiaoWatchfaceInstall.collectAsStateWithLifecycle()
+    val previewRevision by vm.xiaoWatchfacePreviewRevision.collectAsStateWithLifecycle()
+    val confirm = rememberConfirm()
+
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri -> uri?.let(vm::pickXiaoWatchfaceFile) },
+    )
+
+    LaunchedEffect(Unit) {
+        vm.clearSettingsStatus()
+        vm.refreshXiaoWatchfaces()
+    }
+
+    val busy = installState.phase == XiaomiWatchfaceInstallPhase.PREPARING ||
+        installState.phase == XiaomiWatchfaceInstallPhase.UPLOADING ||
+        installState.phase == XiaomiWatchfaceInstallPhase.APPLYING
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp),
+    ) {
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("表盘", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { vm.refreshXiaoWatchfaces() }, enabled = connected && !busy) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "刷新表盘列表")
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        NoticeBanner(
+            title = "小米手环 8 Pro 表盘",
+            tone = Mint,
+            detail = "从手环读取表盘列表，可切换当前表盘、删除自定义表盘；也可以选一个小米表盘 .bin 文件安装并切换。",
+            hint = "上传走加密数据通道分片发送，手环校验通过后才会切换；失败不会影响当前表盘。",
+        )
+
+        if (!connected) {
+            Spacer(Modifier.height(12.dp))
+            NoticeBanner(
+                title = "手环未连接",
+                tone = NotifyAmber,
+                detail = "表盘列表和安装都需要手环在线。",
+                hint = "回到设备页点「连接手环」后再进来。",
+            )
+        }
+
+        val currentStatus = status
+        if (currentStatus != null) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                currentStatus,
+                style = MaterialTheme.typography.labelMedium,
+                color = Mint,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Mint.copy(alpha = 0.10f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ---- 手环上的表盘 ----
+        SectionCard(title = "手环上的表盘", accent = StepBlue) {
+            if (watchfaces.isEmpty()) {
+                Text(
+                    if (connected) "正在读取手环上的表盘列表…" else "连接手环后会读取表盘列表。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    "当前表盘：${watchfaces.firstOrNull { it.active }?.name ?: "未知"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "手环列表不返回预览图；选过或安装过的表盘会显示缓存的内嵌预览，内置表盘显示占位图。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                watchfaces.forEachIndexed { index, info ->
+                    WatchfaceRow(
+                        info = info,
+                        enabled = connected && !busy,
+                        previewRevision = previewRevision,
+                        onSelect = { vm.setXiaoWatchface(info) },
+                        onDelete = {
+                            confirm.ask(
+                                title = "删除表盘「${info.name}」？",
+                                message = "会从手环上删掉这个表盘；当前正在使用的表盘不能删。",
+                                confirmLabel = "删除",
+                                accent = PulseRed,
+                            ) { vm.deleteXiaoWatchface(info) }
+                        },
+                    )
+                    if (index != watchfaces.lastIndex) {
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ---- 安装表盘 ----
+        SectionCard(title = "安装小米表盘", accent = Mint) {
+            Text(
+                "选择一个小米表盘 .bin 文件（文件头 5A A5）。选完会先校验 id 与名称并显示预览，" +
+                    "确认后再上传到手环并切换。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { picker.launch(arrayOf("*/*")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Rounded.Wallpaper, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (picked == null) "选择表盘文件（.bin）" else "换一个表盘文件")
+            }
+
+            val error = fileError
+            if (error != null) {
+                Spacer(Modifier.height(10.dp))
+                NoticeBanner(
+                    title = "这个文件不是可用的小米表盘",
+                    tone = PulseRed,
+                    detail = error,
+                    hint = "小米手环 8 Pro 表盘是 5A A5 开头的 .bin；华米 UIHH 表盘和手环 5 的表盘不通用。",
+                )
+            }
+
+            val file = picked
+            if (file != null) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val preview = remember(file) { file.preview?.asImageBitmap() }
+                    if (preview != null) {
+                        Image(
+                            bitmap = preview,
+                            contentDescription = "表盘预览",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(width = 84.dp, height = 104.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .border(BorderStroke(1.dp, StepBlue.copy(alpha = 0.4f)), RoundedCornerShape(14.dp)),
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .size(width = 84.dp, height = 104.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(StepBlue.copy(alpha = 0.35f), Mint.copy(alpha = 0.25f)),
+                                    ),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                file.name.take(2),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            file.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        KeyValueRow("ID", file.id)
+                        KeyValueRow("大小", formatXiaoSize(file.sizeBytes))
+                        if (file.preview == null) {
+                            Text(
+                                "无内嵌预览图（不影响安装）",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { vm.installPickedXiaoWatchface() },
+                    enabled = connected && !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Mint,
+                        contentColor = MaterialTheme.colorScheme.background,
+                    ),
+                ) {
+                    Text(if (busy) "正在安装…" else "安装并切换到手环")
+                }
+            }
+        }
+
+        // ---- 安装进度 / 结果 ----
+        if (installState.phase != XiaomiWatchfaceInstallPhase.IDLE) {
+            Spacer(Modifier.height(12.dp))
+            SectionCard(title = "安装进度", accent = Mint) {
+                when (installState.phase) {
+                    XiaomiWatchfaceInstallPhase.PREPARING,
+                    XiaomiWatchfaceInstallPhase.UPLOADING,
+                    XiaomiWatchfaceInstallPhase.APPLYING,
+                    -> {
+                        if (installState.name.isNotBlank()) {
+                            Text(
+                                installState.name,
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        Text(
+                            installState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        val fraction = (installState.percent / 100f).coerceIn(0f, 1f)
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(fraction)
+                                    .height(6.dp)
+                                    .background(Mint),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "${installState.percent}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Mint,
+                        )
+                    }
+
+                    XiaomiWatchfaceInstallPhase.DONE -> {
+                        NoticeBanner(
+                            title = "表盘安装完成",
+                            tone = Mint,
+                            detail = installState.message.ifBlank { "新表盘已安装并切换" },
+                        )
+                    }
+
+                    XiaomiWatchfaceInstallPhase.FAILED -> {
+                        NoticeBanner(
+                            title = "表盘安装失败",
+                            tone = PulseRed,
+                            detail = installState.message.ifBlank { "未知原因" },
+                            hint = "手环上的当前表盘没有变化，可以检查文件后重试。",
+                        )
+                    }
+
+                    XiaomiWatchfaceInstallPhase.IDLE -> Unit
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+    }
+
+    ConfirmHost(confirm)
+}
+
+@Composable
+private fun WatchfaceRow(
+    info: XiaomiWatchfaceInfo,
+    enabled: Boolean,
+    previewRevision: Int,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    var preview by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(info.id, previewRevision) {
+        preview = XiaomiWatchfacePreviewStore.load(context, info.id)
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                if (info.active) Mint.copy(alpha = 0.10f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            )
+            .border(
+                BorderStroke(
+                    1.dp,
+                    if (info.active) Mint.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                ),
+                RoundedCornerShape(16.dp),
+            )
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(width = 52.dp, height = 64.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            if (info.active) Mint.copy(alpha = 0.45f) else StepBlue.copy(alpha = 0.28f),
+                            MaterialTheme.colorScheme.surface,
+                        ),
+                    ),
+                )
+                .border(
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    RoundedCornerShape(12.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bitmap = preview
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "表盘预览：${info.name}",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "10:08",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        info.name.take(6),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    info.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (info.active) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "当前",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Mint,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Mint.copy(alpha = 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                "ID ${info.id}" +
+                    (if (info.canDelete) " · 可删除" else " · 内置") +
+                    (if (preview == null) " · 无预览" else ""),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!info.active || info.canDelete) {
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!info.active) {
+                        TextButton(onClick = onSelect, enabled = enabled) {
+                            Text("设为当前", color = Mint)
+                        }
+                    }
+                    if (info.canDelete && !info.active) {
+                        TextButton(onClick = onDelete, enabled = enabled) {
+                            Icon(
+                                Icons.Rounded.Delete,
+                                contentDescription = null,
+                                tint = PulseRed,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("删除", color = PulseRed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatXiaoSize(bytes: Int): String = when {
+    bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / 1024f / 1024f)
+    bytes >= 1024 -> "%.1f KB".format(bytes / 1024f)
+    else -> "$bytes B"
+}

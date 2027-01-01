@@ -83,8 +83,8 @@ object SleepSyncManager {
             try {
                 val prefs = BandPrefs(app)
                 val session = BandSessionProvider.get(app)
+                val mac = prefs.mac.first()
                 if (!session.authenticated.value) {
-                    val mac = prefs.mac.first()
                     val key = prefs.authKey.first()
                     if (mac.isNullOrBlank() || key.isNullOrBlank()) {
                         _phase.value = SleepSyncPhase.Failed("还没配对手环")
@@ -102,7 +102,9 @@ object SleepSyncManager {
                 val result = session.syncActivity(sinceDays = FULL_HISTORY_DAYS) { p ->
                     _phase.value = SleepSyncPhase.Syncing(p.receivedBytes, p.expectedBytes)
                 }
-                ActivityDataImport.import(app, prefs, result.nights, result.samples)
+                ActivityDataImport.import(app, prefs, result.nights, result.samples, deviceId = mac.orEmpty())
+                // 睡眠刚落库，顺手把昨睡/今起写进表盘借用的日落与闹钟槽
+                SleepSlotBridgeManager.sync(app)
                 _phase.value = SleepSyncPhase.Done(result.nights.size, result.sampleMinutes)
             } catch (e: Exception) {
                 _phase.value = SleepSyncPhase.Failed(e.message ?: e.javaClass.simpleName)

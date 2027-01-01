@@ -31,5 +31,49 @@
     "preview": "amber-minimal.png",
     "sizeBytes": 304136,
     "note": "时间 / 日期 / 星期 / 步数 / 电量"
+  },
+  {
+    "id": "my-daily-face",
+    "name": "我的日常表盘（睡眠版）",
+    "author": "shouhuan 自制",
+    "source": "watchface/ 自设计（本仓库）",
+    "license": "CC0-1.0",
+    "file": "my-daily-face.bin",
+    "preview": "my-daily-face.png",
+    "sizeBytes": 551094,
+    "note": "时间 / 星期 / 日期 / 天气 / 电量 / 蓝牙 / 昨睡今起"
+  },
+  {
+    "id": "digital-codex-sleep",
+    "name": "Digital Codex（睡眠版）",
+    "author": "gryffyn / shouhuan 改",
+    "source": "https://amazfitwatchfaces.com/mi-band-5/view/5183（改：去步数/心率，加睡眠）",
+    "license": "CC BY-NC-SA 4.0",
+    "file": "digital-codex-sleep.bin",
+    "preview": "digital-codex-sleep.png",
+    "sizeBytes": 526564,
+    "note": "社区表盘修改版：去掉步数/心率/闹钟，保留时间/日期/星期/天气/电量/蓝牙，加昨睡今起"
+  },
+  {
+    "id": "mint-sleep",
+    "name": "薄荷极简（睡眠版）",
+    "author": "shouhuan 自制",
+    "source": "watchface/ 自制（薄荷极简改）",
+    "license": "CC0-1.0",
+    "file": "mint-sleep.bin",
+    "preview": "mint-sleep.png",
+    "sizeBytes": 625494,
+    "note": "时间/星期/日期/天气/电量/蓝牙/昨睡今起（无步数）"
+  },
+  {
+    "id": "amber-sleep",
+    "name": "琥珀极简（睡眠版）",
+    "author": "shouhuan 自制",
+    "source": "watchface/ 自制（琥珀极简改）",
+    "license": "CC0-1.0",
+    "file": "amber-sleep.bin",
+    "preview": "amber-sleep.png",
+    "sizeBytes": 625494,
+    "note": "时间/星期/日期/天气/电量/蓝牙/昨睡今起（无步数）"
   }
 ]

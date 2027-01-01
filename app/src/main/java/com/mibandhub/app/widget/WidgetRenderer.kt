@@ -51,7 +51,7 @@ object WidgetRenderer {
     private const val STAGE_BAR_LABEL_DP = 62
 
     /** 分段条位图的固定高度（dp），布局里的 ImageView 也是这个高度。 */
-    private const val STAGE_BAR_HEIGHT_DP = 12
+    private const val STAGE_BAR_HEIGHT_DP = 16
 
     /** 拿不到控件尺寸时的兜底宽度（dp），常见 1 列格子的量级。 */
     private const val FALLBACK_WIDTH_DP = 80
@@ -187,15 +187,26 @@ object WidgetRenderer {
         }
 
         val views = RemoteViews(context.packageName, layout)
+        val is2x2 = layout == R.layout.widget_sleep_detail_2x2
         val night = snapshot.night
         if (night == null) {
-            views.setTextViewText(R.id.widget_detail_value, "—")
-            views.setTextViewText(R.id.widget_detail_bedwake, "—")
-            views.setTextViewText(R.id.widget_detail_label, "暂无睡眠数据")
-            views.setTextViewText(R.id.widget_detail_score, "")
-            views.setTextViewText(R.id.widget_detail_stages, "")
-            views.setTextViewText(R.id.widget_detail_awake, "")
+            if (is2x2) {
+                // 2×2 隐藏了「昨晚睡眠」标题，空数据提示改放主数值位
+                views.setTextViewText(R.id.widget_detail_value, "暂无睡眠数据")
+                views.setTextViewText(R.id.widget_detail_bedwake, "")
+                views.setTextViewText(R.id.widget_detail_score, "")
+                views.setTextViewText(R.id.widget_detail_stages, "")
+                views.setTextViewText(R.id.widget_detail_awake, "")
+            } else {
+                views.setTextViewText(R.id.widget_detail_value, "—")
+                views.setTextViewText(R.id.widget_detail_bedwake, "—")
+                views.setTextViewText(R.id.widget_detail_label, "暂无睡眠数据")
+                views.setTextViewText(R.id.widget_detail_score, "")
+                views.setTextViewText(R.id.widget_detail_stages, "")
+                views.setTextViewText(R.id.widget_detail_awake, "")
+            }
             views.setViewVisibility(R.id.widget_detail_stages_bar, View.GONE)
+            views.setViewVisibility(R.id.widget_detail_stages_title, View.GONE)
         } else {
             views.setTextViewText(
                 R.id.widget_detail_value,
@@ -209,9 +220,16 @@ object WidgetRenderer {
             views.setTextViewText(R.id.widget_detail_score, "${night.score} 分")
             views.setTextViewText(
                 R.id.widget_detail_stages,
-                "深睡 ${compactDuration(night.deepMinutes)} · " +
-                    "浅睡 ${compactDuration(night.lightMinutes)} · " +
-                    "眼动 ${compactDuration(night.remMinutes)}",
+                if (is2x2) {
+                    // 2×2 宽度有限：用单字 + 无「分」的紧凑写法，避免被省略号截断
+                    "深 ${shortDuration(night.deepMinutes)} · " +
+                        "浅 ${shortDuration(night.lightMinutes)} · " +
+                        "眼 ${shortDuration(night.remMinutes)}"
+                } else {
+                    "深睡 ${compactDuration(night.deepMinutes)} · " +
+                        "浅睡 ${compactDuration(night.lightMinutes)} · " +
+                        "眼动 ${compactDuration(night.remMinutes)}"
+                },
             )
             // 已醒 = 现在 → 最后一次起床时间（不是夜间清醒分钟：用户在控件里
             // 要看的是「醒来后到现在清醒了多久」，比如 9/16 13:00 起醒来，到现在
@@ -224,6 +242,7 @@ object WidgetRenderer {
             // 位图按当前控件宽度画，2×2 布局才渲染（1×1/1×2 没有这个 ImageView，
             // 白画一张位图没必要）。RemoteViews 对不存在的 id 静默跳过，无副作用。
             if (layout == R.layout.widget_sleep_detail_2x2) {
+                views.setViewVisibility(R.id.widget_detail_stages_title, View.VISIBLE)
                 val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
                     .takeIf { it > 0 } ?: FALLBACK_WIDTH_DP
                 val bar = stageBarBitmap(context, night, widthDp - STAGE_BAR_LABEL_DP)
@@ -271,6 +290,17 @@ object WidgetRenderer {
             h <= 0 -> "${m}分"
             m == 0 -> "${h}h"
             else -> "${h}h${m}分"
+        }
+    }
+
+    /** 2×2 分期摘要用的更短写法：「1h24」「43m」，省掉「分」字。 */
+    private fun shortDuration(minutes: Int): String {
+        val h = minutes / 60
+        val m = minutes % 60
+        return when {
+            h <= 0 -> "${m}m"
+            m == 0 -> "${h}h"
+            else -> "${h}h${m}"
         }
     }
 

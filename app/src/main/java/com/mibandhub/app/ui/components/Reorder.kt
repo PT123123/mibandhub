@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -30,7 +31,10 @@ import kotlin.math.roundToInt
  * 行高按「第一行实测高度」算，所有行必须等高 —— 排序列表都是单行文本，够用。
  *
  * @param items 当前列表（顺序即显示顺序）
- * @param onMove 交换发生时回调 (from, to)；调用方据此更新数据源，重组后本组件跟随
+ * @param onMove 交换发生时回调 (from, to)；调用方据此更新数据源，重组后本组件跟随。
+ *   注意：拖动过程中每跨一格都会触发一次，需要「松手后统一提交」的场景请只在这里改本地草稿，
+ *   在 [onDragFinished] 里一次性下发。
+ * @param onDragFinished 拖动结束或取消时回调一次，用于提交最终顺序。
  * @param row 单行内容（各行必须等高）
  */
 @Composable
@@ -38,11 +42,15 @@ fun <T> DragReorderList(
     items: List<T>,
     onMove: (fromIndex: Int, toIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
+    onDragFinished: () -> Unit = {},
     row: @Composable (item: T) -> Unit,
 ) {
     var draggingIndex by remember { mutableIntStateOf(-1) }
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
+    // pointerInput 的 key 只是 items.size，拖动期间闭包不会重建，用 rememberUpdatedState 取最新回调
+    val currentOnMove = rememberUpdatedState(onMove)
+    val currentOnDragFinished = rememberUpdatedState(onDragFinished)
 
     Column(modifier) {
         Column(
@@ -65,7 +73,7 @@ fun <T> DragReorderList(
                             val target = (from + (dragOffsetPx / height).roundToInt())
                                 .coerceIn(0, items.size - 1)
                             if (target != from) {
-                                onMove(from, target)
+                                currentOnMove.value(from, target)
                                 // 数据源交换后，拖动行的视觉位置 = 手指位置 - 已被交换吃掉的位移
                                 dragOffsetPx -= (target - from) * height
                                 draggingIndex = target
@@ -74,10 +82,12 @@ fun <T> DragReorderList(
                         onDragEnd = {
                             draggingIndex = -1
                             dragOffsetPx = 0f
+                            currentOnDragFinished.value()
                         },
                         onDragCancel = {
                             draggingIndex = -1
                             dragOffsetPx = 0f
+                            currentOnDragFinished.value()
                         },
                     )
                 },

@@ -269,7 +269,7 @@ class HeartMeasureController private constructor(private val app: Application) {
                     )
                     // 先落盘再改状态：记录是唯一来源，写进去之后 lastResult / lastBpm
                     // 会自己跟着更新，界面和存储不会各说各话。
-                    prefs.recordMeasure(result)
+                    prefs.recordMeasure(result, deviceId = prefs.mac.first().orEmpty())
                     _phase.value = MeasurePhase.Success(result)
                 }
 

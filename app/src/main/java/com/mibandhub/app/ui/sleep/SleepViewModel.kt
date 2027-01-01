@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mibandhub.app.data.BandPrefs
+import com.mibandhub.app.data.PairedDevice
 import com.mibandhub.app.data.SleepNightRecord
 import com.mibandhub.app.service.SleepSyncManager
 import com.mibandhub.app.util.minuteOfDayToClock
@@ -14,8 +15,11 @@ import com.mibandhub.app.util.weekdayOf
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,9 +35,37 @@ class SleepViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = BandPrefs(app)
 
-    /** 全部睡眠夜，新的在前。存多久算多久，范围筛选交给界面。 */
-    val nights: StateFlow<List<SleepNightRecord>> = prefs.sleepHistory
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    /** 已配对设备（筛选条用）。 */
+    val devices: StateFlow<List<PairedDevice>> =
+        prefs.devices.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 按设备打标的全部睡眠夜（同一天可能多台设备各有一条）。 */
+    val allNights: StateFlow<List<SleepNightRecord>> =
+        prefs.sleepHistoryAll.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * 当前设备筛选：null = 全部（合并：同一天取总分钟最多的一条）；
+     * "" = 历史数据（升级前老记录）；MAC = 指定设备。
+     */
+    private val _deviceFilter = MutableStateFlow<String?>(null)
+    val deviceFilter: StateFlow<String?> = _deviceFilter.asStateFlow()
+
+    fun setDeviceFilter(filter: String?) {
+        _deviceFilter.value = filter
+    }
+
+    /** 经过设备筛选的睡眠夜，新的在前。存多久算多久，范围筛选交给界面。 */
+    val nights: StateFlow<List<SleepNightRecord>> =
+        combine(allNights, _deviceFilter) { all, filter ->
+            if (filter == null) {
+                // 合并视图：一天一条，多设备同一晚取记录更完整（总分钟多）的那条
+                all.groupBy { it.epochDay }
+                    .map { (_, sameDay) -> sameDay.maxBy { it.totalMinutes } }
+                    .sortedByDescending { it.epochDay }
+            } else {
+                all.filter { it.deviceId == filter }.sortedByDescending { it.epochDay }
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /**
      * 睡眠同步状态 —— 进程级共享（service/SleepSyncManager），设备页的

@@ -2,6 +2,7 @@ package com.mibandhub.app.service
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -45,6 +46,13 @@ class BandNotificationListener : NotificationListenerService() {
     companion object {
         /** 同一条丢弃（包名+标题+原因相同）记录进「最近推送」的最小间隔。 */
         const val DROP_RECORD_THROTTLE_MS = 60_000L
+
+        /** 通话类通知的排查日志只针对这几家 VoIP，别把普通聊天内容也打进 logcat。 */
+        private val VOIP_NOTIFY_PACKAGES = setOf(
+            "com.tencent.mm",
+            "com.tencent.mobileqq",
+            "com.tencent.tim",
+        )
 
         /**
          * 本进程里这个监听器有没有真的被系统创建过（时间戳，0 = 从没起来）。
@@ -160,7 +168,27 @@ class BandNotificationListener : NotificationListenerService() {
             .ifBlank { notification?.tickerText?.toString().orEmpty() }
         val body = extractBody(notification, extras)
 
-        if (title.isBlank() && body.isBlank()) {
+        // 有的 VoIP 来电通知只有 fullScreenIntent /「接听/拒绝」按钮，标题正文是空的。
+        // 不能按「空通知」直接丢 —— 那会正好把最需要提醒的来电丢掉。
+        val callLike = notification != null &&
+            (notification.category == android.app.Notification.CATEGORY_CALL ||
+                notification.fullScreenIntent != null)
+
+        // QQ / 微信 / TIM 的通话类通知，把原始字段打一行日志：
+        // 排查「响铃时到底有没有可读信号」时，这是最直接的依据。
+        if (pkg in VOIP_NOTIFY_PACKAGES &&
+            (callLike || "$title $body".let { it.contains("通话") || it.contains("邀请你") })
+        ) {
+            Log.d(
+                TAG,
+                "VOIP 通知：pkg=$pkg 类别=${notification?.category} " +
+                    "全屏=${notification?.fullScreenIntent != null} " +
+                    "按钮=${notification?.actions?.joinToString("|") { it.title?.toString().orEmpty() }} " +
+                    "flags=${notification?.flags} 文本=${"$title / $body".take(120)}",
+            )
+        }
+
+        if (title.isBlank() && body.isBlank() && !callLike) {
             Log.d(TAG, "通知标题和正文都是空的，跳过")
             return
         }
@@ -385,8 +413,16 @@ class BandNotificationListener : NotificationListenerService() {
         }
 
         // ---- 发送 ----
+        // 带上通知 key：手环的通知详情里才会出现「在手机上打开」，点它回调 openOnPhone()。
         val sent = runCatching {
-            session.sendNotification(appLabel, title.ifBlank { "(无标题)" }, effectiveBody, alertCategory)
+            session.sendNotification(
+                appName = appLabel,
+                title = title.ifBlank { "(无标题)" },
+                body = effectiveBody,
+                alertCategory = alertCategory,
+                packageName = pkg,
+                key = sbn.key,
+            )
         }.onFailure { Log.w(TAG, "发送通知到手环失败", it) }.getOrDefault(false)
 
         val timeLabel = "%02d:%02d".format(LocalTime.now().hour, LocalTime.now().minute)
@@ -438,6 +474,54 @@ class BandNotificationListener : NotificationListenerService() {
         if (last != null && (now - last) < DROP_RECORD_THROTTLE_MS) return
         dropRecordAt[key] = now
         recordNotForwarded(pkg, title, body, reason)
+    }
+
+    /**
+     * 手环上点了「在手机上打开」：按通知 key 把本机那条通知的原 PendingIntent 触发一次
+     * （等于用户自己点通知，能直接进到对应的聊天/详情页）；找不到就按包名拉起应用首页。
+     */
+    fun openOnPhone(packageName: String?, key: String?) {
+        if (packageName.isNullOrBlank() && key.isNullOrBlank()) {
+            Log.d(TAG, "在手机上打开：包名和 key 都为空，放弃")
+            return
+        }
+        val target = runCatching {
+            getActiveNotifications()?.firstOrNull { n ->
+                (!key.isNullOrBlank() && n.key == key) ||
+                    (key.isNullOrBlank() && packageName != null && n.packageName == packageName)
+            }
+        }.getOrNull()
+
+        val contentIntent = target?.notification?.contentIntent
+        if (contentIntent != null) {
+            val fired = runCatching {
+                // 通知监听服务需要前台身份，否则 send() 会被系统拒绝。
+                contentIntent.send()
+                true
+            }.getOrElse {
+                Log.w(TAG, "触发通知 contentIntent 失败，改为拉起应用", it)
+                false
+            }
+            if (fired) {
+                Log.d(TAG, "已在手机上打开通知：${target.packageName} / ${target.key}")
+                return
+            }
+        }
+
+        val pkg = (target?.packageName ?: packageName)?.takeIf { it.isNotBlank() }
+        if (pkg == null) {
+            Log.d(TAG, "在手机上打开：没能定位到应用")
+            return
+        }
+        val launch = packageManager.getLaunchIntentForPackage(pkg)
+        if (launch == null) {
+            Log.d(TAG, "在手机上打开：$pkg 没有可启动的入口")
+            return
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { startActivity(launch) }
+            .onSuccess { Log.d(TAG, "已拉起应用：$pkg") }
+            .onFailure { Log.w(TAG, "拉起应用失败：$pkg", it) }
     }
 
     /**

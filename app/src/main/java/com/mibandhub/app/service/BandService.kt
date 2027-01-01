@@ -22,6 +22,7 @@ import com.mibandhub.app.R
 import com.mibandhub.app.ShouhuanApp
 import com.mibandhub.app.ble.ConnectionState
 import com.mibandhub.app.data.BandNotification
+import com.mibandhub.app.data.DeviceKind
 import com.mibandhub.app.util.formatHours
 import com.mibandhub.app.data.BandPrefs
 import com.mibandhub.app.data.SleepNightRecord
@@ -235,6 +236,9 @@ class BandService : Service() {
                 // 手环连着时重读一次电量，通知栏的数字才不会停在几小时前
                 if (session.connectionState.value == ConnectionState.Authenticated) {
                     runCatching { session.refreshBattery() }
+                    // 天气每半小时刷一次（内部去抖）；手环天气页不是实时刷新的，
+                    // 不主动推的话过一夜就变成「连接 APP 更新天气」
+                    WeatherSyncManager.refresh(this@BandService)
                 }
                 // 没连上就顺手再试一次自动连接 —— 手环回到范围内 / 蓝牙重开后的自愈
                 maybeAutoConnect()
@@ -249,7 +253,8 @@ class BandService : Service() {
             combine(session.battery, session.connectionState) { pct, state -> pct to state }
                 .collect { (pct, state) ->
                     if (pct != null && state == ConnectionState.Authenticated) {
-                        runCatching { prefs.recordBattery(pct) }
+                        val mac = prefs.mac.firstOrNull().orEmpty()
+                        runCatching { prefs.recordBattery(pct, deviceId = mac) }
                     }
                 }
         }
@@ -277,6 +282,13 @@ class BandService : Service() {
                     // 手环刚认证完还在收尾（读电量、订阅步数），缓一拍再推
                     delay(1_500)
                     pushBandSettings()
+                    // 设置推完顺手把天气推了 —— 手环天气页显示「连接 APP 更新天气」
+                    // 就是缺这一组数据（见 WeatherSyncManager）。异步执行，不挡下面。
+                    // 重连时强制推：手环的天气预报会过期，出去走一圈回来若还按
+                    // 30 分钟去抖跳过，表盘上的最高/最低温就会空着。
+                    WeatherSyncManager.refresh(this@BandService, force = true)
+                    // 重连后恢复表盘借槽（睡眠同步/天气同步也会各自补写）
+                    SleepSlotBridgeManager.sync(this@BandService)
                     if (reminderConfig?.onConnect == true) {
                         sendBandReminder("已连接", "$BAND_APP_NAME 已连上手环")
                     }
@@ -411,7 +423,7 @@ class BandService : Service() {
                 if (mac.isNullOrBlank() || key.isNullOrBlank()) return@launch
                 Log.d(TAG, "自动拉取：近 $AUTO_SYNC_DAYS 天活动明细")
                 val result = session.syncActivity(sinceDays = AUTO_SYNC_DAYS)
-                ActivityDataImport.import(this@BandService, prefs, result.nights, result.samples)
+                ActivityDataImport.import(this@BandService, prefs, result.nights, result.samples, deviceId = mac)
                 Log.d(
                     TAG,
                     "自动拉取完成：${result.nights.size} 夜 / ${result.sampleMinutes} 分钟样本",
@@ -453,6 +465,12 @@ class BandService : Service() {
 
     /** 连接成功后把手环设置整套推过去。单项失败不中断 —— 尽量把剩下的推完。 */
     private suspend fun pushBandSettings() {
+        // 小米手环 8 Pro 的设置是连接后从手环读取（XiaomiBandSession 自己发 GET），
+        // 不套用华米那套「本地偏好整套覆盖」—— 否则会把官方 App 设好的值冲掉。
+        if (prefs.deviceKind.firstOrNull() == DeviceKind.MI_BAND_8_PRO) {
+            Log.d(TAG, "小米手环 8 Pro：设置以手环为准，跳过华米整套下发")
+            return
+        }
         val s = try {
             readSettingsSnapshot()
         } catch (e: Exception) {
@@ -464,6 +482,8 @@ class BandService : Service() {
             session.applyDisplayOnLiftWrist(s.liftWake)
             session.applySwipeUnlock(s.swipeUnlock)
             session.applyDisconnectAlert(s.disconnectAlert)
+            // 用户要求关掉「每日步数达标」的振动；应用侧暂不开放开关，连接即关闭。
+            session.applyGoalNotification(false)
             session.applyAutoHeartRate(if (s.autoHeartRate) s.autoHeartRateInterval else 0)
             session.applyDnd(dndModeOf(s.dndMode), s.dndStart, s.dndEnd)
             session.applyNightMode(nightModeOf(s.nightMode), s.nightStart, s.nightEnd)

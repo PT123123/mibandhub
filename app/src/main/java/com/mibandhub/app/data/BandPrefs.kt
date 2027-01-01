@@ -2,6 +2,7 @@ package com.mibandhub.app.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -10,6 +11,11 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mibandhub.app.link.LinkRole
+import com.mibandhub.app.proto.xiaomi.XiaomiAlarm
+import com.mibandhub.app.proto.xiaomi.XiaomiDndState
+import com.mibandhub.app.proto.xiaomi.XiaomiDisplayItem
+import com.mibandhub.app.proto.xiaomi.XiaomiReminder
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -50,6 +56,25 @@ class BandPrefs(private val context: Context) {
         val MAC = stringPreferencesKey("device_mac")
         val NAME = stringPreferencesKey("device_name")
         val AUTH_KEY = stringPreferencesKey("auth_key")
+        /** 型号名（[DeviceKind.name]）。老数据没有这个键，按手环 5 算。 */
+        val DEVICE_KIND = stringPreferencesKey("device_kind")
+
+        /**
+         * 多设备配对表（JSON 数组）与当前设备 MAC。
+         * 老的 MAC/NAME/AUTH_KEY/DEVICE_KIND 键继续保留并始终镜像「当前设备」，
+         * 兼容外部读取与升级迁移（见 [migrateLegacyData]）。
+         */
+        val DEVICES = stringPreferencesKey("devices")
+        val ACTIVE_MAC = stringPreferencesKey("active_device_mac")
+
+        /**
+         * 按设备打标的新版数据键（多一列 deviceId）。老 key 继续按老列数镜像「合并视图」，
+         * 跨端契约（桌面端按固定列数解析）不受影响。
+         */
+        val SLEEP_HISTORY_V2 = stringPreferencesKey("sleep_history_v2")
+        val HEART_RATE_SERIES_V2 = stringPreferencesKey("heart_rate_series_v2")
+        val MEASURE_HISTORY_V2 = stringPreferencesKey("measure_history_v2")
+        val BATTERY_HISTORY_V2 = stringPreferencesKey("battery_history_v2")
         val AUTO_CONNECT = booleanPreferencesKey("auto_connect")
         val FORWARD_NOTIFICATIONS = booleanPreferencesKey("forward_notifications")
         val HAS_DEVICE = booleanPreferencesKey("has_device")
@@ -189,18 +214,114 @@ class BandPrefs(private val context: Context) {
         val MENU_ORDER = stringPreferencesKey("band_menu_order")
         val SHORTCUT_ORDER = stringPreferencesKey("band_shortcut_order")
 
+        // ---- 天气同步（手机取天气 → 推手环天气页）----
+        /** 总开关，默认开。关掉后自动与手动都不再取数下发。 */
+        val WEATHER_ENABLED = booleanPreferencesKey("weather_sync_enabled")
+
+        /** 手填城市；空 = 按网络出口 IP 自动定位（约到城市级）。 */
+        val WEATHER_CITY = stringPreferencesKey("weather_city")
+
+        /** 上次成功下发的时间，界面用来显示「几点更新的」。 */
+        val WEATHER_LAST_AT = longPreferencesKey("weather_last_at")
+
+        /** 上次成功下发的摘要，例如「广州 18°C 阴」。 */
+        val WEATHER_LAST_SUMMARY = stringPreferencesKey("weather_last_summary")
+
+        // ---- 自定义表盘睡眠借槽（把昨睡/今起写进日落与闹钟槽）----
+        val SLEEP_SLOT_BRIDGE = booleanPreferencesKey("sleep_slot_bridge")
+
         // ---- 手机状态提醒（手机这边发生事件 → 发到手环）----
         val REMIND_ON_CONNECT = booleanPreferencesKey("remind_on_connect")
         val REMIND_LOW_BATTERY = booleanPreferencesKey("remind_low_battery")
         val REMIND_LOW_BATTERY_PCT = intPreferencesKey("remind_low_battery_pct")
         val REMIND_FULLY_CHARGED = booleanPreferencesKey("remind_fully_charged")
+
+        // ---- 小米手环 8 Pro 专属（独立一组键，不跟手环 5 的设置混用）----
+        /** 手环闹钟列表（JSON 数组）。从手环读取/改动后由会话层回写。 */
+        val XIAO_ALARMS = stringPreferencesKey("xiao_alarms")
+        val XIAO_ALARM_MAX = intPreferencesKey("xiao_alarm_max")
+        /** 手环日程提醒列表（JSON 数组）与手环支持的上限。 */
+        val XIAO_REMINDERS = stringPreferencesKey("xiao_reminders")
+        val XIAO_REMINDER_MAX = intPreferencesKey("xiao_reminder_max")
+        /** 手环菜单项（JSON 数组，含顺序、启用与分组）。 */
+        val XIAO_DISPLAY_ITEMS = stringPreferencesKey("xiao_display_items")
+        /** 应用布局：1 列表 / 2 宫格 / 4 图文宫格。 */
+        val XIAO_APP_LAYOUT = intPreferencesKey("xiao_app_layout")
+        /** 抬腕亮屏：timingMode 0 全天开 / 1 定时 / 2 全天关 / 3 智能，灵敏度 0/1/2。 */
+        val XIAO_WRIST_MODE = intPreferencesKey("xiao_wrist_mode")
+        val XIAO_WRIST_START = intPreferencesKey("xiao_wrist_start")
+        val XIAO_WRIST_END = intPreferencesKey("xiao_wrist_end")
+        val XIAO_WRIST_SENSITIVITY = intPreferencesKey("xiao_wrist_sensitivity")
+        /** 自动心率检测：关闭 / 间隔（0 智能、1、10、30 分钟）。 */
+        val XIAO_HR_DISABLED = booleanPreferencesKey("xiao_hr_disabled")
+        val XIAO_HR_INTERVAL = intPreferencesKey("xiao_hr_interval")
+        /** 高精度睡眠监测（advancedMonitoring：用心率辅助睡眠检测）与睡眠呼吸质量监测（breathingScore=1 开、2 关）。 */
+        val XIAO_ADVANCED_MONITORING = booleanPreferencesKey("xiao_advanced_monitoring")
+        val XIAO_BREATHING_SCORE = booleanPreferencesKey("xiao_breathing_score")
+        /** 血氧全天监测与低血氧提醒阈值（0 = 不提醒）。 */
+        val XIAO_SPO2_ALL_DAY = booleanPreferencesKey("xiao_spo2_all_day")
+        val XIAO_SPO2_LOW = intPreferencesKey("xiao_spo2_low")
+        /** 压力全天监测与放松提醒。 */
+        val XIAO_STRESS_ALL_DAY = booleanPreferencesKey("xiao_stress_all_day")
+        val XIAO_STRESS_RELAX = booleanPreferencesKey("xiao_stress_relax")
+        /** 每日目标达标通知。 */
+        val XIAO_GOAL_NOTIFY = booleanPreferencesKey("xiao_goal_notify")
+        /** 收到通知时点亮手环屏幕。 */
+        val XIAO_SCREEN_ON_NOTIFY = booleanPreferencesKey("xiao_screen_on_notify")
+        /** 久坐提醒（开关 / 时段 / 午休免打扰时段）。 */
+        val XIAO_STANDING_ENABLED = booleanPreferencesKey("xiao_standing_enabled")
+        val XIAO_STANDING_START = intPreferencesKey("xiao_standing_start")
+        val XIAO_STANDING_END = intPreferencesKey("xiao_standing_end")
+        val XIAO_STANDING_DND = booleanPreferencesKey("xiao_standing_dnd")
+        val XIAO_STANDING_DND_START = intPreferencesKey("xiao_standing_dnd_start")
+        val XIAO_STANDING_DND_END = intPreferencesKey("xiao_standing_dnd_end")
+        /** 睡眠模式（手环的定时睡眠模式）。 */
+        val XIAO_SLEEP_MODE_ENABLED = booleanPreferencesKey("xiao_sleep_mode_enabled")
+        val XIAO_SLEEP_MODE_START = intPreferencesKey("xiao_sleep_mode_start")
+        val XIAO_SLEEP_MODE_END = intPreferencesKey("xiao_sleep_mode_end")
+        /** 手环控制手机媒体播放。 */
+        val XIAO_MUSIC_ENABLED = booleanPreferencesKey("xiao_music_enabled")
+        /** 手环上的表盘列表（JSON 数组）。 */
+        val XIAO_WATCHFACES = stringPreferencesKey("xiao_watchfaces")
+        /** 8 Pro 日历同步开关（type=12 subtype=1）。 */
+        val XIAO_CALENDAR_SYNC = booleanPreferencesKey("xiao_calendar_sync")
+        /** 8 Pro 快捷回复短语（JSON 数组，type=7 subtype=9/12）。 */
+        val XIAO_CANNED_MESSAGES = stringPreferencesKey("xiao_canned_messages")
+        /** 8 Pro 世界时钟（城市代码 JSON 数组，type=17 subtype=10/11）。 */
+        val XIAO_WORLD_CLOCKS = stringPreferencesKey("xiao_world_clocks")
+        /** 8 Pro 免打扰：mode 1 关 / 2 日落自动 / 3 定时（0 仅旧固件开关路径=全天开）。 */
+        val XIAO_DND_MODE = intPreferencesKey("xiao_dnd_mode")
+        val XIAO_DND_START = intPreferencesKey("xiao_dnd_start")
+        val XIAO_DND_END = intPreferencesKey("xiao_dnd_end")
     }
 
-    val mac: Flow<String?> = context.bandDataStore.data.map { it[Keys.MAC] }
-    val name: Flow<String?> = context.bandDataStore.data.map { it[Keys.NAME] }
-    val authKey: Flow<String?> = context.bandDataStore.data.map { it[Keys.AUTH_KEY] }
-    val hasDevice: Flow<Boolean> = context.bandDataStore.data.map { it[Keys.HAS_DEVICE] ?: false }
+    // ---- 多设备配对 ----
+    /** 全部已配对的设备（含当前设备）。 */
+    val devices: Flow<List<PairedDevice>> = context.bandDataStore.data.map { decodeDevices(it) }
+
+    /** 当前设备 MAC；没有配对设备时为 null。 */
+    val activeMac: Flow<String?> = context.bandDataStore.data.map { activeDeviceOf(it)?.mac }
+
+    val mac: Flow<String?> = context.bandDataStore.data.map { activeDeviceOf(it)?.mac }
+    val name: Flow<String?> = context.bandDataStore.data.map { activeDeviceOf(it)?.name }
+    val authKey: Flow<String?> = context.bandDataStore.data.map { activeDeviceOf(it)?.authKey }
+    val deviceKind: Flow<DeviceKind> =
+        context.bandDataStore.data.map { activeDeviceOf(it)?.kind ?: DeviceKind.fromKey(it[Keys.DEVICE_KIND]) }
+    val hasDevice: Flow<Boolean> = context.bandDataStore.data.map { activeDeviceOf(it) != null }
     val autoConnect: Flow<Boolean> = context.bandDataStore.data.map { it[Keys.AUTO_CONNECT] ?: true }
+
+    // ---- 天气同步 ----
+    val weatherEnabled: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.WEATHER_ENABLED] ?: true }
+    val weatherCity: Flow<String> =
+        context.bandDataStore.data.map { it[Keys.WEATHER_CITY] ?: "" }
+    val weatherLastAt: Flow<Long> =
+        context.bandDataStore.data.map { it[Keys.WEATHER_LAST_AT] ?: 0L }
+    val weatherLastSummary: Flow<String?> =
+        context.bandDataStore.data.map { it[Keys.WEATHER_LAST_SUMMARY] }
+    /** 自定义表盘睡眠借槽总开关，默认开（用户要求把昨睡/今起送到表盘）。 */
+    val sleepSlotBridge: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.SLEEP_SLOT_BRIDGE] ?: true }
     val forwardNotifications: Flow<Boolean> =
         context.bandDataStore.data.map { it[Keys.FORWARD_NOTIFICATIONS] ?: true }
 
@@ -235,9 +356,9 @@ class BandPrefs(private val context: Context) {
     val linkSelectedEndpoint: Flow<String?> =
         context.bandDataStore.data.map { it[Keys.LINK_SELECTED_ENDPOINT] }
 
-    /** 测量记录，新的在前。不设上限 —— 用户明确要求历史存多久算多久。 */
+    /** 测量记录，新的在前（按设备打标）。 */
     val measureHistory: Flow<List<MeasureResult>> =
-        context.bandDataStore.data.map { decodeHistory(it[Keys.MEASURE_HISTORY]) }
+        context.bandDataStore.data.map { decodeHistory(it[Keys.MEASURE_HISTORY_V2] ?: it[Keys.MEASURE_HISTORY]) }
 
     /**
      * 闪光灯 PPG 的记录，新的在前，每行 4 列：bpm,finishedAtMillis,durationSec,quality。
@@ -298,12 +419,126 @@ class BandPrefs(private val context: Context) {
         context.bandDataStore.edit { it[Keys.PPG_DURATION_SEC] = seconds }
     }
 
-    suspend fun saveDevice(mac: String, name: String, authKey: String) {
+    suspend fun saveDevice(
+        mac: String,
+        name: String,
+        authKey: String,
+        kind: DeviceKind = DeviceKind.MI_BAND_5,
+    ) {
         context.bandDataStore.edit {
-            it[Keys.MAC] = mac
-            it[Keys.NAME] = name
-            it[Keys.AUTH_KEY] = authKey
-            it[Keys.HAS_DEVICE] = true
+            val list = decodeDevices(it).filterNot { d -> d.mac == mac } +
+                PairedDevice(mac, name, authKey, kind)
+            it[Keys.DEVICES] = encodeDevices(list)
+            it[Keys.ACTIVE_MAC] = mac
+            mirrorActiveDeviceKeys(it, PairedDevice(mac, name, authKey, kind))
+        }
+    }
+
+    /** 切换当前设备（自动连接 / 通知转发 / 测量都跟着它走）。 */
+    suspend fun setActiveDevice(mac: String) {
+        context.bandDataStore.edit { prefs ->
+            val device = decodeDevices(prefs).firstOrNull { it.mac == mac } ?: return@edit
+            prefs[Keys.ACTIVE_MAC] = mac
+            mirrorActiveDeviceKeys(prefs, device)
+        }
+    }
+
+    /** 改名（不影响连接，只是显示名）。 */
+    suspend fun renameDevice(mac: String, name: String) {
+        context.bandDataStore.edit { prefs ->
+            val list = decodeDevices(prefs)
+            val target = list.firstOrNull { it.mac == mac } ?: return@edit
+            val updated = target.copy(name = name.trim().ifBlank { target.kind.defaultName })
+            prefs[Keys.DEVICES] = encodeDevices(list.map { if (it.mac == mac) updated else it })
+            if (activeDeviceOf(prefs)?.mac == mac) mirrorActiveDeviceKeys(prefs, updated)
+        }
+    }
+
+    private fun mirrorActiveDeviceKeys(prefs: MutablePreferences, device: PairedDevice) {
+        prefs[Keys.MAC] = device.mac
+        prefs[Keys.NAME] = device.name
+        prefs[Keys.AUTH_KEY] = device.authKey
+        prefs[Keys.DEVICE_KIND] = device.kind.name
+        prefs[Keys.HAS_DEVICE] = true
+    }
+
+    private fun decodeDevices(prefs: Preferences): List<PairedDevice> {
+        val raw = prefs[Keys.DEVICES]
+        if (!raw.isNullOrBlank()) {
+            return runCatching {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.getJSONObject(i)
+                    val mac = Pairing.normalizeMac(o.optString("mac")) ?: return@mapNotNull null
+                    val kind = DeviceKind.fromKey(o.optString("kind"))
+                    PairedDevice(
+                        mac = mac,
+                        name = o.optString("name").ifBlank { kind.defaultName },
+                        authKey = o.optString("authKey"),
+                        kind = kind,
+                    )
+                }
+            }.getOrElse { emptyList() }
+        }
+        // 老版本单设备：从 MAC/NAME/AUTH_KEY/DEVICE_KIND 还原
+        val mac = prefs[Keys.MAC]?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val kind = DeviceKind.fromKey(prefs[Keys.DEVICE_KIND])
+        return listOf(
+            PairedDevice(
+                mac = mac,
+                name = prefs[Keys.NAME]?.takeIf { it.isNotBlank() } ?: kind.defaultName,
+                authKey = prefs[Keys.AUTH_KEY].orEmpty(),
+                kind = kind,
+            ),
+        )
+    }
+
+    private fun activeDeviceOf(prefs: Preferences): PairedDevice? {
+        val list = decodeDevices(prefs)
+        if (list.isEmpty()) return null
+        val activeMac = prefs[Keys.ACTIVE_MAC]
+        return list.firstOrNull { it.mac == activeMac } ?: list.first()
+    }
+
+    private fun encodeDevices(list: List<PairedDevice>): String = JSONArray().apply {
+        list.forEach { d ->
+            put(
+                JSONObject()
+                    .put("mac", d.mac)
+                    .put("name", d.name)
+                    .put("authKey", d.authKey)
+                    .put("kind", d.kind.name),
+            )
+        }
+    }.toString()
+
+    /**
+     * 升级迁移（进程启动时跑一次，幂等）：
+     *   1. 老的单设备键 → [Keys.DEVICES] + [Keys.ACTIVE_MAC]；
+     *   2. 老的单设备历史键（无 deviceId 列）→ 对应的 V2 键（deviceId 留空 = 历史数据）。
+     * 只做「V2 不存在时复制」，绝不覆盖用户已经产生的新数据。
+     */
+    suspend fun migrateLegacyData() {
+        context.bandDataStore.edit { prefs ->
+            if (prefs[Keys.DEVICES] == null) {
+                val list = decodeDevices(prefs)
+                if (list.isNotEmpty()) {
+                    prefs[Keys.DEVICES] = encodeDevices(list)
+                    prefs[Keys.ACTIVE_MAC] = list.first().mac
+                }
+            }
+            if (prefs[Keys.SLEEP_HISTORY_V2] == null && !prefs[Keys.SLEEP_HISTORY].isNullOrBlank()) {
+                prefs[Keys.SLEEP_HISTORY_V2] = prefs[Keys.SLEEP_HISTORY]!!
+            }
+            if (prefs[Keys.HEART_RATE_SERIES_V2] == null && !prefs[Keys.HEART_RATE_SERIES].isNullOrBlank()) {
+                prefs[Keys.HEART_RATE_SERIES_V2] = prefs[Keys.HEART_RATE_SERIES]!!
+            }
+            if (prefs[Keys.MEASURE_HISTORY_V2] == null && !prefs[Keys.MEASURE_HISTORY].isNullOrBlank()) {
+                prefs[Keys.MEASURE_HISTORY_V2] = prefs[Keys.MEASURE_HISTORY]!!
+            }
+            if (prefs[Keys.BATTERY_HISTORY_V2] == null && !prefs[Keys.BATTERY_HISTORY].isNullOrBlank()) {
+                prefs[Keys.BATTERY_HISTORY_V2] = prefs[Keys.BATTERY_HISTORY]!!
+            }
         }
     }
 
@@ -381,17 +616,21 @@ class BandPrefs(private val context: Context) {
     }
 
     /** 记一次测量结果，全部保留。 */
-    suspend fun recordMeasure(result: MeasureResult) {
+    suspend fun recordMeasure(result: MeasureResult, deviceId: String = result.deviceId) {
+        val tagged = if (result.deviceId.isEmpty() && deviceId.isNotEmpty()) result.copy(deviceId = deviceId) else result
         context.bandDataStore.edit { prefs ->
-            prefs[Keys.MEASURE_HISTORY] = encodeHistory(
-                listOf(result) + decodeHistory(prefs[Keys.MEASURE_HISTORY]),
-            )
+            val all = listOf(tagged) + decodeHistory(prefs[Keys.MEASURE_HISTORY_V2])
+            prefs[Keys.MEASURE_HISTORY_V2] = encodeHistory(all)
+            prefs[Keys.MEASURE_HISTORY] = encodeHistoryLegacy(all)
         }
     }
 
-    /** 清空测量记录。 */
+    /** 清空测量记录。只清手环测量；手机闪光灯那份由 [clearPpgMeasureHistory] 管。 */
     suspend fun clearMeasureHistory() {
-        context.bandDataStore.edit { it.remove(Keys.MEASURE_HISTORY) }
+        context.bandDataStore.edit {
+            it.remove(Keys.MEASURE_HISTORY)
+            it.remove(Keys.MEASURE_HISTORY_V2)
+        }
     }
 
     /**
@@ -400,12 +639,25 @@ class BandPrefs(private val context: Context) {
      * 只删设备相关的键，**不动测量记录** —— 「不要这台手环了」和「把心率历史也删掉」
      * 是两件事，顺手清空等于让用户莫名其妙丢数据。
      */
-    suspend fun forgetDevice() {
-        context.bandDataStore.edit {
-            it.remove(Keys.MAC)
-            it.remove(Keys.NAME)
-            it.remove(Keys.AUTH_KEY)
-            it.remove(Keys.HAS_DEVICE)
+    suspend fun forgetDevice(mac: String? = null) {
+        context.bandDataStore.edit { prefs ->
+            val list = decodeDevices(prefs)
+            val target = mac ?: activeDeviceOf(prefs)?.mac
+            val rest = list.filterNot { it.mac == target }
+            if (rest.isEmpty()) {
+                prefs.remove(Keys.DEVICES)
+                prefs.remove(Keys.ACTIVE_MAC)
+                prefs.remove(Keys.MAC)
+                prefs.remove(Keys.NAME)
+                prefs.remove(Keys.AUTH_KEY)
+                prefs.remove(Keys.DEVICE_KIND)
+                prefs.remove(Keys.HAS_DEVICE)
+            } else {
+                prefs[Keys.DEVICES] = encodeDevices(rest)
+                val next = if (prefs[Keys.ACTIVE_MAC] == target) rest.first() else activeDeviceOf(prefs) ?: rest.first()
+                prefs[Keys.ACTIVE_MAC] = next.mac
+                mirrorActiveDeviceKeys(prefs, next)
+            }
         }
     }
 
@@ -418,9 +670,23 @@ class BandPrefs(private val context: Context) {
     // 不设条数上限：一年 365 行 × ~40 字节，几十年的量也占不满 DataStore。
     // ------------------------------------------------------------------
 
-    /** 全部睡眠夜记录，新的（epochDay 大的）在前。 */
+    /** 按设备打标的全部睡眠夜（可能同一天有多台设备各一条），新的在前。 */
+    val sleepHistoryAll: Flow<List<SleepNightRecord>> =
+        context.bandDataStore.data.map { prefs ->
+            decodeSleepHistory(prefs[Keys.SLEEP_HISTORY_V2] ?: prefs[Keys.SLEEP_HISTORY])
+        }
+
+    /**
+     * 合并后的睡眠夜（每天一条，取总分钟数最多的那条）—— 首页 / 控件 / 中转用这份。
+     * 按设备筛选的界面用 [sleepHistoryAll]。
+     */
     val sleepHistory: Flow<List<SleepNightRecord>> =
-        context.bandDataStore.data.map { decodeSleepHistory(it[Keys.SLEEP_HISTORY]) }
+        sleepHistoryAll.map { mergeSleepByDay(it) }
+
+    private fun mergeSleepByDay(list: List<SleepNightRecord>): List<SleepNightRecord> =
+        list.groupBy { it.epochDay }
+            .map { (_, sameDay) -> sameDay.maxBy { it.totalMinutes } }
+            .sortedByDescending { it.epochDay }
 
     /**
      * 清掉历史版本播种过的演示睡眠数据。
@@ -432,6 +698,7 @@ class BandPrefs(private val context: Context) {
         context.bandDataStore.edit { prefs ->
             if (prefs[Keys.SLEEP_REAL_SYNCED] != true) {
                 prefs.remove(Keys.SLEEP_HISTORY)
+                prefs.remove(Keys.SLEEP_HISTORY_V2)
             }
         }
     }
@@ -443,18 +710,21 @@ class BandPrefs(private val context: Context) {
      * 产出的「睡眠夜」把清醒也算成深睡）—— 第一批 v2 数据到达时整份清掉重来，
      * 和演示种子的退役同款处理。之后的导入按天合并（[replaceSleepNight]）。
      */
-    suspend fun importSleepNights(nights: List<SleepNightRecord>) {
+    suspend fun importSleepNights(nights: List<SleepNightRecord>, deviceId: String? = null) {
         context.bandDataStore.edit { prefs ->
             if (prefs[Keys.SLEEP_PARSER_V2] != true) {
                 prefs.remove(Keys.SLEEP_HISTORY)
+                prefs.remove(Keys.SLEEP_HISTORY_V2)
                 prefs[Keys.SLEEP_PARSER_V2] = true
                 prefs[Keys.SLEEP_REAL_SYNCED] = true
             } else if (prefs[Keys.SLEEP_REAL_SYNCED] != true) {
                 prefs.remove(Keys.SLEEP_HISTORY)
+                prefs.remove(Keys.SLEEP_HISTORY_V2)
                 prefs[Keys.SLEEP_REAL_SYNCED] = true
             }
         }
-        nights.forEach { replaceSleepNight(it) }
+        val tagged = nights.map { if (deviceId != null) it.copy(deviceId = deviceId) else it }
+        tagged.forEach { replaceSleepNight(it) }
     }
 
     /**
@@ -467,11 +737,12 @@ class BandPrefs(private val context: Context) {
      */
     suspend fun replaceSleepNight(record: SleepNightRecord) {
         context.bandDataStore.edit { prefs ->
-            val next = (listOf(record) + decodeSleepHistory(prefs[Keys.SLEEP_HISTORY]))
-                .groupBy { it.epochDay }
-                .map { (_, sameDay) -> sameDay.maxBy { it.totalMinutes } }
+            val next = (listOf(record) + decodeSleepHistory(prefs[Keys.SLEEP_HISTORY_V2]))
+                .groupBy { it.epochDay to it.deviceId }
+                .map { (_, same) -> same.maxBy { it.totalMinutes } }
                 .sortedByDescending { it.epochDay }
-            prefs[Keys.SLEEP_HISTORY] = encodeSleepHistory(next)
+            prefs[Keys.SLEEP_HISTORY_V2] = encodeSleepHistory(next)
+            prefs[Keys.SLEEP_HISTORY] = encodeSleepHistoryLegacy(mergeSleepByDay(next))
         }
     }
 
@@ -479,23 +750,36 @@ class BandPrefs(private val context: Context) {
      * 批量并入多晚记录（CSV 导入用）。与 [replaceSleepNight] 同款「按醒来日合并、取总分钟多者」，
      * 但一次性落盘 —— 几百行也只触发一次 DataStore 写，避免逐行 replace 的 N 次写。
      */
-    suspend fun mergeSleepNights(records: List<SleepNightRecord>) {
+    suspend fun mergeSleepNights(records: List<SleepNightRecord>, deviceId: String = DataSources.LEGACY) {
         if (records.isEmpty()) return
+        val tagged = records.map { if (it.deviceId.isEmpty()) it.copy(deviceId = deviceId) else it }
         context.bandDataStore.edit { prefs ->
-            val next = (records + decodeSleepHistory(prefs[Keys.SLEEP_HISTORY]))
-                .groupBy { it.epochDay }
-                .map { (_, sameDay) -> sameDay.maxBy { it.totalMinutes } }
+            val next = (tagged + decodeSleepHistory(prefs[Keys.SLEEP_HISTORY_V2]))
+                .groupBy { it.epochDay to it.deviceId }
+                .map { (_, same) -> same.maxBy { it.totalMinutes } }
                 .sortedByDescending { it.epochDay }
-            prefs[Keys.SLEEP_HISTORY] = encodeSleepHistory(next)
+            prefs[Keys.SLEEP_HISTORY_V2] = encodeSleepHistory(next)
+            prefs[Keys.SLEEP_HISTORY] = encodeSleepHistoryLegacy(mergeSleepByDay(next))
         }
     }
 
     /** 清空睡眠史。 */
     suspend fun clearSleepHistory() {
-        context.bandDataStore.edit { it.remove(Keys.SLEEP_HISTORY) }
+        context.bandDataStore.edit {
+            it.remove(Keys.SLEEP_HISTORY)
+            it.remove(Keys.SLEEP_HISTORY_V2)
+        }
     }
 
     private fun encodeSleepHistory(list: List<SleepNightRecord>): String =
+        list.joinToString("\n") {
+            "${it.epochDay},${it.totalMinutes},${it.score},${it.bedMinutes},${it.wakeMinutes}," +
+                "${it.deepMinutes},${it.lightMinutes},${it.remMinutes},${it.awakeMinutes}," +
+                it.deviceId.replace(',', ' ')
+        }
+
+    /** 老 key 镜像：固定 9 列（跨端契约，不能多列）。 */
+    private fun encodeSleepHistoryLegacy(list: List<SleepNightRecord>): String =
         list.joinToString("\n") {
             "${it.epochDay},${it.totalMinutes},${it.score},${it.bedMinutes},${it.wakeMinutes}," +
                 "${it.deepMinutes},${it.lightMinutes},${it.remMinutes},${it.awakeMinutes}"
@@ -505,8 +789,9 @@ class BandPrefs(private val context: Context) {
         if (raw.isNullOrBlank()) return emptyList()
         return raw.lineSequence().mapNotNull { line ->
             val p = line.split(',')
-            if (p.size != 9) return@mapNotNull null
-            val nums = p.map { it.toLongOrNull() ?: return@mapNotNull null }
+            // 9 列 = 老格式（无设备归属）；10 列 = 带 deviceId
+            if (p.size !in 9..10) return@mapNotNull null
+            val nums = p.take(9).map { it.toLongOrNull() ?: return@mapNotNull null }
             SleepNightRecord(
                 epochDay = nums[0],
                 totalMinutes = nums[1].toInt(),
@@ -517,6 +802,7 @@ class BandPrefs(private val context: Context) {
                 lightMinutes = nums[6].toInt(),
                 remMinutes = nums[7].toInt(),
                 awakeMinutes = nums[8].toInt(),
+                deviceId = p.getOrNull(9)?.trim().orEmpty(),
             )
         }.sortedByDescending { it.epochDay }.toList()
     }
@@ -537,41 +823,54 @@ class BandPrefs(private val context: Context) {
     /** 「最近推送」最多留的记录条数。存上千条通知，每条不过几十字节，总量可控。 */
     private val recentKeep = 2000
 
-    /** 全部心率样本，按时间升序。 */
+    /** 按设备打标的全部心率样本，按时间升序。 */
+    val heartRateSamplesAll: Flow<List<HeartRateSample>> =
+        context.bandDataStore.data.map { prefs ->
+            decodeHeartRate(prefs[Keys.HEART_RATE_SERIES_V2] ?: prefs[Keys.HEART_RATE_SERIES])
+        }
+
+    /** 合并视图（同一时刻多台设备都有样本时只留一条）—— 控件曲线用这份。 */
     val heartRateSamples: Flow<List<HeartRateSample>> =
-        context.bandDataStore.data.map { decodeHeartRate(it[Keys.HEART_RATE_SERIES]) }
+        heartRateSamplesAll.map { list -> list.distinctBy { it.atMillis }.sortedBy { it.atMillis } }
 
     /**
      * 用一批新样本替换同刻旧值后整体入库（同刻重复推送以新的为准），
-     * 顺手裁掉 [HR_KEEP_DAYS] 天之前的存量。
+     * 顺手裁掉 [hrKeepDays] 天之前的存量。样本按 [deviceId] 打标。
      */
-    suspend fun replaceHeartRateSamples(samples: List<HeartRateSample>) {
+    suspend fun replaceHeartRateSamples(samples: List<HeartRateSample>, deviceId: String = DataSources.LEGACY) {
+        val tagged = samples.map { if (it.deviceId.isEmpty()) it.copy(deviceId = deviceId) else it }
         context.bandDataStore.edit { prefs ->
             val cutoff = System.currentTimeMillis() - hrKeepDays * 24 * 60 * 60 * 1000L
-            val merged = (samples.asSequence() + decodeHeartRate(prefs[Keys.HEART_RATE_SERIES]))
+            val merged = (tagged.asSequence() + decodeHeartRate(prefs[Keys.HEART_RATE_SERIES_V2]))
                 .filter { it.atMillis >= cutoff && it.bpm in 20..250 }
-                .distinctBy { it.atMillis }
+                .distinctBy { it.atMillis to it.deviceId }
                 .sortedBy { it.atMillis }
                 .toList()
             if (merged.isEmpty()) {
+                prefs.remove(Keys.HEART_RATE_SERIES_V2)
                 prefs.remove(Keys.HEART_RATE_SERIES)
             } else {
-                prefs[Keys.HEART_RATE_SERIES] = encodeHeartRate(merged)
+                prefs[Keys.HEART_RATE_SERIES_V2] = encodeHeartRate(merged)
+                prefs[Keys.HEART_RATE_SERIES] = encodeHeartRateLegacy(merged.distinctBy { it.atMillis })
             }
         }
     }
 
     private fun encodeHeartRate(list: List<HeartRateSample>): String =
+        list.joinToString("\n") { "${it.atMillis},${it.bpm},${it.deviceId.replace(',', ' ')}" }
+
+    /** 老 key 镜像：固定 2 列（跨端契约）。 */
+    private fun encodeHeartRateLegacy(list: List<HeartRateSample>): String =
         list.joinToString("\n") { "${it.atMillis},${it.bpm}" }
 
     private fun decodeHeartRate(raw: String?): List<HeartRateSample> {
         if (raw.isNullOrBlank()) return emptyList()
         return raw.lineSequence().mapNotNull { line ->
             val p = line.split(',')
-            if (p.size != 2) return@mapNotNull null
+            if (p.size !in 2..3) return@mapNotNull null
             val at = p[0].toLongOrNull() ?: return@mapNotNull null
             val bpm = p[1].toIntOrNull() ?: return@mapNotNull null
-            HeartRateSample(at, bpm)
+            HeartRateSample(at, bpm, p.getOrNull(2)?.trim().orEmpty())
         }.toList()
     }
 
@@ -678,9 +977,14 @@ class BandPrefs(private val context: Context) {
             }
         }
 
-    /** 手环电量读数历史，按时间从早到晚。**永不清理** —— 攒着才看得出耗电速度。 */
-    val batteryHistory: Flow<List<BatterySample>> =
-        context.bandDataStore.data.map { decodeBatteryHistory(it[Keys.BATTERY_HISTORY]) }
+    /** 手环电量读数历史（全部设备，带 deviceId），按时间从早到晚。**永不清理**。 */
+    val batteryHistoryAll: Flow<List<BatterySample>> =
+        context.bandDataStore.data.map { prefs ->
+            decodeBatteryHistory(prefs[Keys.BATTERY_HISTORY_V2] ?: prefs[Keys.BATTERY_HISTORY])
+        }
+
+    /** 兼容旧调用方：全部设备的合并视图（页面按设备筛选用 [batteryHistoryAll]）。 */
+    val batteryHistory: Flow<List<BatterySample>> = batteryHistoryAll
 
     /** 上次成功连上手环的时间（epoch 毫秒），0 表示从未连上过。 */
     val lastConnectedAt: Flow<Long> =
@@ -807,13 +1111,19 @@ class BandPrefs(private val context: Context) {
      * 同一个数字不重复记；历史**不设上限、不清理**，攒着才看得出耗电速度。
      * 时间戳默认取当下 —— 电量是手环实时上报的，上报时刻就是读到的时刻。
      */
-    suspend fun recordBattery(percent: Int, atMillis: Long = System.currentTimeMillis()) {
+    suspend fun recordBattery(
+        percent: Int,
+        atMillis: Long = System.currentTimeMillis(),
+        deviceId: String = DataSources.LEGACY,
+    ) {
         if (percent !in 0..100) return
         context.bandDataStore.edit { prefs ->
-            val history = decodeBatteryHistory(prefs[Keys.BATTERY_HISTORY])
-            if (history.lastOrNull()?.percent == percent) return@edit
-            prefs[Keys.BATTERY_HISTORY] =
-                encodeBatteryHistory(history + BatterySample(atMillis, percent))
+            val all = decodeBatteryHistory(prefs[Keys.BATTERY_HISTORY_V2])
+            val last = all.lastOrNull { it.deviceId == deviceId }
+            if (last?.percent == percent) return@edit
+            val next = all + BatterySample(atMillis, percent, deviceId)
+            prefs[Keys.BATTERY_HISTORY_V2] = encodeBatteryHistory(next)
+            prefs[Keys.BATTERY_HISTORY] = encodeBatteryHistoryLegacy(next)
         }
     }
 
@@ -841,7 +1151,8 @@ class BandPrefs(private val context: Context) {
                         .put("time", n.timeLabel)
                         .put("ok", n.forwarded)
                         .put("pkg", n.packageName)
-                        .put("reason", n.dropReason),
+                        .put("reason", n.dropReason)
+                        .put("dev", n.deviceId),
                 )
             }
         }.toString()
@@ -862,6 +1173,7 @@ class BandPrefs(private val context: Context) {
                     packageName = o.optString("pkg"),
                     // 老记录没有 reason 字段，回空串（界面回退显示「未推送」）
                     dropReason = o.optString("reason"),
+                    deviceId = o.optString("dev"),
                 )
             }
         }.getOrElse { emptyList() }
@@ -970,6 +1282,10 @@ class BandPrefs(private val context: Context) {
     }
 
     private fun encodeBatteryHistory(list: List<BatterySample>): String =
+        list.joinToString("\n") { "${it.atMillis}|${it.percent}|${it.deviceId.replace('|', ' ')}" }
+
+    /** 老 key 镜像：固定 2 列（跨端契约）。 */
+    private fun encodeBatteryHistoryLegacy(list: List<BatterySample>): String =
         list.joinToString("\n") { "${it.atMillis}|${it.percent}" }
 
     private fun decodeBatteryHistory(raw: String?): List<BatterySample> {
@@ -978,7 +1294,7 @@ class BandPrefs(private val context: Context) {
             val p = line.split('|')
             val at = p.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
             val pct = p.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
-            BatterySample(at, pct)
+            BatterySample(at, pct, p.getOrNull(2)?.trim().orEmpty())
         }.toList()
     }
 
@@ -1116,6 +1432,33 @@ class BandPrefs(private val context: Context) {
         }
     }
 
+    // ---- 天气同步 ----
+
+    suspend fun setWeatherEnabled(enabled: Boolean) {
+        context.bandDataStore.edit { it[Keys.WEATHER_ENABLED] = enabled }
+    }
+
+    suspend fun setSleepSlotBridge(enabled: Boolean) {
+        context.bandDataStore.edit { it[Keys.SLEEP_SLOT_BRIDGE] = enabled }
+    }
+
+    /** 手填城市；空字符串 = 回到自动定位。 */
+    suspend fun setWeatherCity(city: String) {
+        context.bandDataStore.edit {
+            val trimmed = city.trim()
+            if (trimmed.isEmpty()) it.remove(Keys.WEATHER_CITY)
+            else it[Keys.WEATHER_CITY] = trimmed
+        }
+    }
+
+    /** 一次天气成功下发之后落库，界面/下次启动都能显示上次结果。 */
+    suspend fun recordWeatherSync(summary: String, atMillis: Long = System.currentTimeMillis()) {
+        context.bandDataStore.edit {
+            it[Keys.WEATHER_LAST_SUMMARY] = summary
+            it[Keys.WEATHER_LAST_AT] = atMillis
+        }
+    }
+
     suspend fun setRemindOnConnect(enabled: Boolean) {
         context.bandDataStore.edit { it[Keys.REMIND_ON_CONNECT] = enabled }
     }
@@ -1131,6 +1474,390 @@ class BandPrefs(private val context: Context) {
         context.bandDataStore.edit { it[Keys.REMIND_FULLY_CHARGED] = enabled }
     }
 
+    // ---- 小米手环 8 Pro 专属 ----
+
+    /** 手环闹钟（以手环上读到的为准；连上时刷新）。 */
+    val xiaoAlarms: Flow<List<XiaomiAlarm>> =
+        context.bandDataStore.data.map { decodeXiaoAlarms(it[Keys.XIAO_ALARMS]) }
+    val xiaoAlarmMax: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_ALARM_MAX] ?: 10 }
+
+    /** 手环日程提醒（以手环上读到的为准；连上时刷新）。 */
+    val xiaoReminders: Flow<List<XiaomiReminder>> =
+        context.bandDataStore.data.map { decodeXiaoReminders(it[Keys.XIAO_REMINDERS]) }
+    val xiaoReminderMax: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_REMINDER_MAX] ?: 10 }
+
+    /** 手环菜单项（顺序即显示顺序）。 */
+    val xiaoDisplayItems: Flow<List<XiaomiDisplayItem>> =
+        context.bandDataStore.data.map { decodeXiaoDisplayItems(it[Keys.XIAO_DISPLAY_ITEMS]) }
+    /** 应用列表布局：1 列表 / 2 宫格 / 4 图文宫格。 */
+    val xiaoAppLayout: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_APP_LAYOUT] ?: 1 }
+    val xiaoWristMode: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_WRIST_MODE] ?: 0 }
+    val xiaoWristStart: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_WRIST_START] ?: 8 * 60 }
+    val xiaoWristEnd: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_WRIST_END] ?: 22 * 60 }
+    val xiaoWristSensitivity: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_WRIST_SENSITIVITY] ?: 1 }
+
+    val xiaoHrDisabled: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_HR_DISABLED] ?: false }
+    /** 0 = 智能监测，其余为分钟数（1 / 10 / 30）。 */
+    val xiaoHrInterval: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_HR_INTERVAL] ?: 10 }
+    /** 高精度睡眠监测（用心率辅助睡眠检测，耗电明显）。 */
+    val xiaoAdvancedMonitoring: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_ADVANCED_MONITORING] ?: false }
+    /** 睡眠呼吸质量监测（耗电明显）。 */
+    val xiaoBreathingScore: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_BREATHING_SCORE] ?: false }
+
+    val xiaoSpo2AllDay: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_SPO2_ALL_DAY] ?: false }
+    val xiaoSpo2Low: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_SPO2_LOW] ?: 0 }
+
+    val xiaoStressAllDay: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_STRESS_ALL_DAY] ?: false }
+    val xiaoStressRelax: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_STRESS_RELAX] ?: false }
+
+    val xiaoGoalNotify: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_GOAL_NOTIFY] ?: false }
+    val xiaoScreenOnNotify: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_SCREEN_ON_NOTIFY] ?: true }
+
+    val xiaoStandingEnabled: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_STANDING_ENABLED] ?: false }
+    val xiaoStandingStart: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_STANDING_START] ?: 6 * 60 }
+    val xiaoStandingEnd: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_STANDING_END] ?: 22 * 60 }
+    val xiaoStandingDnd: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_STANDING_DND] ?: true }
+    val xiaoStandingDndStart: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_STANDING_DND_START] ?: 12 * 60 }
+    val xiaoStandingDndEnd: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_STANDING_DND_END] ?: 14 * 60 }
+
+    val xiaoSleepModeEnabled: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_SLEEP_MODE_ENABLED] ?: false }
+    val xiaoSleepModeStart: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_SLEEP_MODE_START] ?: 22 * 60 }
+    val xiaoSleepModeEnd: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_SLEEP_MODE_END] ?: 6 * 60 }
+
+    val xiaoMusicEnabled: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_MUSIC_ENABLED] ?: true }
+
+    /** 手环上的表盘列表（以手环上报为准）。 */
+    val xiaoWatchfaces: Flow<List<XiaomiWatchfaceInfo>> =
+        context.bandDataStore.data.map { decodeXiaoWatchfaces(it[Keys.XIAO_WATCHFACES]) }
+
+    /** 8 Pro 日历同步开关。 */
+    val xiaoCalendarSync: Flow<Boolean> =
+        context.bandDataStore.data.map { it[Keys.XIAO_CALENDAR_SYNC] ?: false }
+
+    /** 8 Pro 快捷回复短语（以手环 GET 回读为准）。 */
+    val xiaoCannedMessages: Flow<List<String>> =
+        context.bandDataStore.data.map { raw ->
+            raw[Keys.XIAO_CANNED_MESSAGES]?.let { text ->
+                runCatching {
+                    val arr = JSONArray(text)
+                    (0 until arr.length()).map { arr.optString(it) }
+                }.getOrNull()
+            } ?: emptyList()
+        }
+
+    /** 8 Pro 世界时钟（以手环 GET 回读为准，存城市代码）。 */
+    val xiaoWorldClocks: Flow<List<String>> =
+        context.bandDataStore.data.map { raw ->
+            raw[Keys.XIAO_WORLD_CLOCKS]?.let { text ->
+                runCatching {
+                    val arr = JSONArray(text)
+                    (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+                }.getOrNull()
+            } ?: emptyList()
+        }
+
+    /** 8 Pro 免打扰（mode 1 关 / 2 日落自动 / 3 定时 / 0 旧固件全天开）。 */
+    val xiaoDndMode: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_DND_MODE] ?: XiaomiDndState.MODE_OFF }
+    val xiaoDndStart: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_DND_START] ?: 22 * 60 }
+    val xiaoDndEnd: Flow<Int> =
+        context.bandDataStore.data.map { it[Keys.XIAO_DND_END] ?: 7 * 60 }
+
+    suspend fun setXiaoAlarms(alarms: List<XiaomiAlarm>) {
+        context.bandDataStore.edit { it[Keys.XIAO_ALARMS] = encodeXiaoAlarms(alarms) }
+    }
+
+    suspend fun setXiaoAlarmMax(max: Int) {
+        context.bandDataStore.edit { it[Keys.XIAO_ALARM_MAX] = max }
+    }
+
+    suspend fun setXiaoReminders(reminders: List<XiaomiReminder>) {
+        context.bandDataStore.edit { it[Keys.XIAO_REMINDERS] = encodeXiaoReminders(reminders) }
+    }
+
+    suspend fun setXiaoReminderMax(max: Int) {
+        context.bandDataStore.edit { it[Keys.XIAO_REMINDER_MAX] = max }
+    }
+
+    suspend fun setXiaoDisplayItems(items: List<XiaomiDisplayItem>) {
+        context.bandDataStore.edit { it[Keys.XIAO_DISPLAY_ITEMS] = encodeXiaoDisplayItems(items) }
+    }
+
+    suspend fun setXiaoCalendarSync(enabled: Boolean) {
+        context.bandDataStore.edit { it[Keys.XIAO_CALENDAR_SYNC] = enabled }
+    }
+
+    suspend fun setXiaoCannedMessages(replies: List<String>) {
+        val arr = JSONArray()
+        replies.forEach { arr.put(it) }
+        context.bandDataStore.edit { it[Keys.XIAO_CANNED_MESSAGES] = arr.toString() }
+    }
+
+    suspend fun setXiaoWorldClocks(codes: List<String>) {
+        val arr = JSONArray()
+        codes.forEach { arr.put(it) }
+        context.bandDataStore.edit { it[Keys.XIAO_WORLD_CLOCKS] = arr.toString() }
+    }
+
+    suspend fun setXiaoDnd(mode: Int, startMinute: Int, endMinute: Int) {
+        context.bandDataStore.edit {
+            it[Keys.XIAO_DND_MODE] = mode
+            it[Keys.XIAO_DND_START] = startMinute
+            it[Keys.XIAO_DND_END] = endMinute
+        }
+    }
+
+    suspend fun setXiaoAppLayout(layout: Int) {
+        context.bandDataStore.edit { it[Keys.XIAO_APP_LAYOUT] = layout }
+    }
+
+    suspend fun setXiaoWristScreen(mode: Int, startMinute: Int, endMinute: Int, sensitivity: Int) {
+        context.bandDataStore.edit {
+            it[Keys.XIAO_WRIST_MODE] = mode
+            it[Keys.XIAO_WRIST_START] = startMinute
+            it[Keys.XIAO_WRIST_END] = endMinute
+            it[Keys.XIAO_WRIST_SENSITIVITY] = sensitivity
+        }
+    }
+
+    suspend fun setXiaoHeartRate(
+        disabled: Boolean,
+        intervalMinutes: Int,
+        advancedMonitoring: Boolean,
+        breathingScoreOn: Boolean,
+    ) {
+        context.bandDataStore.edit {
+            it[Keys.XIAO_HR_DISABLED] = disabled
+            it[Keys.XIAO_HR_INTERVAL] = intervalMinutes
+            it[Keys.XIAO_ADVANCED_MONITORING] = advancedMonitoring
+            it[Keys.XIAO_BREATHING_SCORE] = breathingScoreOn
+        }
+    }
+
+    suspend fun setXiaoSpo2(allDay: Boolean, lowAlertThreshold: Int) {
+        context.bandDataStore.edit {
+            it[Keys.XIAO_SPO2_ALL_DAY] = allDay
+            it[Keys.XIAO_SPO2_LOW] = lowAlertThreshold
+        }
+    }
+
+    suspend fun setXiaoStress(allDay: Boolean, relaxReminder: Boolean) {
+        context.bandDataStore.edit {
+            it[Keys.XIAO_STRESS_ALL_DAY] = allDay
+            it[Keys.XIAO_STRESS_RELAX] = relaxReminder
+        }
+    }
+
+    suspend fun setXiaoGoalNotify(enabled: Boolean) {
+        context.bandDataStore.edit { it[Keys.XIAO_GOAL_NOTIFY] = enabled }
+    }
+
+    suspend fun setXiaoScreenOnNotify(enabled: Boolean) {
+        context.bandDataStore.edit { it[Keys.XIAO_SCREEN_ON_NOTIFY] = enabled }
+    }
+
+    suspend fun setXiaoStanding(
+        enabled: Boolean,
+        startMinute: Int,
+        endMinute: Int,
+        dnd: Boolean,
+        dndStartMinute: Int,
+        dndEndMinute: Int,
+    ) {
+        context.bandDataStore.edit {
+            it[Keys.XIAO_STANDING_ENABLED] = enabled
+            it[Keys.XIAO_STANDING_START] = clampMinuteOfDay(startMinute)
+            it[Keys.XIAO_STANDING_END] = clampMinuteOfDay(endMinute)
+            it[Keys.XIAO_STANDING_DND] = dnd
+            it[Keys.XIAO_STANDING_DND_START] = clampMinuteOfDay(dndStartMinute)
+            it[Keys.XIAO_STANDING_DND_END] = clampMinuteOfDay(dndEndMinute)
+        }
+    }
+
+    suspend fun setXiaoSleepMode(enabled: Boolean, startMinute: Int, endMinute: Int) {
+        context.bandDataStore.edit {
+            it[Keys.XIAO_SLEEP_MODE_ENABLED] = enabled
+            it[Keys.XIAO_SLEEP_MODE_START] = clampMinuteOfDay(startMinute)
+            it[Keys.XIAO_SLEEP_MODE_END] = clampMinuteOfDay(endMinute)
+        }
+    }
+
+    suspend fun setXiaoMusicEnabled(enabled: Boolean) {
+        context.bandDataStore.edit { it[Keys.XIAO_MUSIC_ENABLED] = enabled }
+    }
+
+    suspend fun setXiaoWatchfaces(list: List<XiaomiWatchfaceInfo>) {
+        context.bandDataStore.edit { it[Keys.XIAO_WATCHFACES] = encodeXiaoWatchfaces(list) }
+    }
+
+    private fun encodeXiaoWatchfaces(list: List<XiaomiWatchfaceInfo>): String {
+        val arr = JSONArray()
+        for (w in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", w.id)
+                    .put("name", w.name)
+                    .put("active", w.active)
+                    .put("delete", w.canDelete),
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeXiaoWatchfaces(raw: String?): List<XiaomiWatchfaceInfo> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                XiaomiWatchfaceInfo(
+                    id = id,
+                    name = o.optString("name").ifBlank { id },
+                    active = o.optBoolean("active", false),
+                    canDelete = o.optBoolean("delete", false),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeXiaoAlarms(list: List<XiaomiAlarm>): String {
+        val arr = JSONArray()
+        for (a in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", a.id)
+                    .put("h", a.hour)
+                    .put("m", a.minute)
+                    .put("mode", a.repeatMode)
+                    .put("flags", a.repeatFlags)
+                    .put("en", a.enabled)
+                    .put("smart", a.smart),
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeXiaoAlarms(raw: String?): List<XiaomiAlarm> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                XiaomiAlarm(
+                    id = o.optInt("id"),
+                    hour = o.optInt("h").coerceIn(0, 23),
+                    minute = o.optInt("m").coerceIn(0, 59),
+                    repeatMode = o.optInt("mode", XiaomiAlarm.REPEAT_DAILY),
+                    repeatFlags = o.optInt("flags", 0),
+                    enabled = o.optBoolean("en", true),
+                    smart = o.optBoolean("smart", true),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeXiaoReminders(list: List<XiaomiReminder>): String {
+        val arr = JSONArray()
+        for (r in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", r.id)
+                    .put("y", r.year)
+                    .put("mo", r.month)
+                    .put("d", r.day)
+                    .put("h", r.hour)
+                    .put("mi", r.minute)
+                    .put("mode", r.repeatMode)
+                    .put("flags", r.repeatFlags)
+                    .put("title", r.title),
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeXiaoReminders(raw: String?): List<XiaomiReminder> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                XiaomiReminder(
+                    id = o.optInt("id"),
+                    year = o.optInt("y", 2026),
+                    month = o.optInt("mo", 1).coerceIn(1, 12),
+                    day = o.optInt("d", 1).coerceIn(1, 31),
+                    hour = o.optInt("h").coerceIn(0, 23),
+                    minute = o.optInt("mi").coerceIn(0, 59),
+                    repeatMode = o.optInt("mode", XiaomiReminder.REPEAT_ONCE),
+                    repeatFlags = o.optInt("flags", 0),
+                    title = o.optString("title"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeXiaoDisplayItems(items: List<XiaomiDisplayItem>): String {
+        val arr = JSONArray()
+        for (item in items) {
+            arr.put(
+                JSONObject()
+                    .put("code", item.code)
+                    .put("name", item.name)
+                    .put("en", item.enabled)
+                    .put("more", item.inMoreSection)
+                    .put("settings", item.isSettings),
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeXiaoDisplayItems(raw: String?): List<XiaomiDisplayItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val code = o.optString("code").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                XiaomiDisplayItem(
+                    code = code,
+                    name = o.optString("name"),
+                    enabled = o.optBoolean("en", true),
+                    inMoreSection = o.optBoolean("more", false),
+                    isSettings = o.optBoolean("settings", false),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     private fun clampMinuteOfDay(minute: Int): Int = ((minute % 1440) + 1440) % 1440
 
     // ------------------------------------------------------------------
@@ -1141,17 +1868,21 @@ class BandPrefs(private val context: Context) {
     // ------------------------------------------------------------------
 
     private fun encodeHistory(list: List<MeasureResult>): String =
+        list.joinToString("\n") { "${it.bpm},${it.finishedAtMillis},${it.durationSec},${it.deviceId.replace(',', ' ')}" }
+
+    /** 老 key 镜像：固定 3 列（跨端契约）。 */
+    private fun encodeHistoryLegacy(list: List<MeasureResult>): String =
         list.joinToString("\n") { "${it.bpm},${it.finishedAtMillis},${it.durationSec}" }
 
     private fun decodeHistory(raw: String?): List<MeasureResult> {
         if (raw.isNullOrBlank()) return emptyList()
         return raw.lineSequence().mapNotNull { line ->
             val parts = line.split(',')
-            if (parts.size != 3) return@mapNotNull null
+            if (parts.size !in 3..4) return@mapNotNull null
             val bpm = parts[0].toIntOrNull() ?: return@mapNotNull null
             val finishedAt = parts[1].toLongOrNull() ?: return@mapNotNull null
             val duration = parts[2].toIntOrNull() ?: return@mapNotNull null
-            MeasureResult(bpm, finishedAt, duration)
+            MeasureResult(bpm, finishedAt, duration, parts.getOrNull(3)?.trim().orEmpty())
         }.toList()
     }
 

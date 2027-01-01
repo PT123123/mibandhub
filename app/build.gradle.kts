@@ -23,8 +23,8 @@ android {
         applicationId = "com.mibandhub.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "2.2.4"
+        versionCode = 33
+        versionName = "2.2.9"
         vectorDrawables { useSupportLibrary = true }
     }
 

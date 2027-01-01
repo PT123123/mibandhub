@@ -16,6 +16,8 @@ data class HeartRateSample(
     /** epoch 毫秒。 */
     val atMillis: Long,
     val bpm: Int,
+    /** 哪台手环测的（配对设备的 MAC）；空 = 老数据 / 未标注。 */
+    val deviceId: String = "",
 )
 
 data class SleepStageShare(val stage: SleepStage, val minutes: Int)
@@ -37,6 +39,11 @@ data class SleepNightRecord(
     val lightMinutes: Int,
     val remMinutes: Int,
     val awakeMinutes: Int,
+    /**
+     * 哪台手环记录的（配对设备的 MAC）；空 = 老版本数据（升级前的单设备时代）
+     * 或外部导入（健康连接 / CSV）。界面按它做「按设备筛选」。
+     */
+    val deviceId: String = "",
 )
 
 /** 手环连接与电量状态。 */
@@ -67,6 +74,8 @@ data class BandNotification(
      * 老记录没有这个字段，为空时界面回退显示「未推送」。
      */
     val dropReason: String = "",
+    /** 哪台设备收到的这条通知（配对设备 MAC）；空 = 老数据 / 未标注。 */
+    val deviceId: String = "",
 )
 
 /** 可被转发的应用。 */
@@ -174,7 +183,12 @@ data class SensitiveRule(
  * 只记「变了的时候」：手环电量按 1% 跳，同一个数字重复记没有信息量，还白灌
  * DataStore。有了时间点 + 电量，相邻两点的差就能算出「多久耗多少电」。
  */
-data class BatterySample(val atMillis: Long, val percent: Int)
+data class BatterySample(
+    val atMillis: Long,
+    val percent: Int,
+    /** 哪台手环的电量（配对设备 MAC）；空 = 老数据 / 未标注。 */
+    val deviceId: String = "",
+)
 
 /**
  * 一次完成的测量结果。
@@ -190,6 +204,8 @@ data class MeasureResult(
     val finishedAtMillis: Long,
     /** 从点下「测量」到拿到读数花了多久（秒）。 */
     val durationSec: Int,
+    /** 哪台手环测的（配对设备 MAC）；空 = 老数据 / 未标注。 */
+    val deviceId: String = "",
 )
 
 // ---------------------------------------------------------------------------
@@ -269,6 +285,8 @@ data class HeartMeasureRecord(
     val sampleCount: Int = 0,
     /** 测完标注的状态；手环记录暂时不带。 */
     val activity: MeasureActivity? = null,
+    /** 哪台手环测的（配对设备 MAC）；空 = 老数据 / 手机闪光灯。 */
+    val deviceId: String = "",
 )
 
 fun MeasureResult.asRecord(): HeartMeasureRecord = HeartMeasureRecord(
@@ -276,6 +294,7 @@ fun MeasureResult.asRecord(): HeartMeasureRecord = HeartMeasureRecord(
     finishedAtMillis = finishedAtMillis,
     durationSec = durationSec,
     source = HeartRateSource.BAND,
+    deviceId = deviceId,
 )
 
 fun PpgMeasureResult.asRecord(): HeartMeasureRecord = HeartMeasureRecord(

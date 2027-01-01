@@ -47,19 +47,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mibandhub.app.data.DataSources
 import com.mibandhub.app.data.SleepNightRecord
 import com.mibandhub.app.data.SleepStage
+import com.mibandhub.app.data.deviceLabelFor
 import com.mibandhub.app.data.SleepStageShare
 import com.mibandhub.app.service.SleepSyncPhase
 import com.mibandhub.app.ui.components.CollapsibleSection
 import com.mibandhub.app.ui.components.FilterChipRow
 import com.mibandhub.app.ui.components.KeyValueRow
 import com.mibandhub.app.ui.components.MetricTile
-import com.mibandhub.app.ui.components.MiniBarChart
 import com.mibandhub.app.ui.components.NoticeBanner
 import com.mibandhub.app.ui.components.SectionCard
 import com.mibandhub.app.ui.components.SleepStageBar
 import com.mibandhub.app.ui.components.SleepStageSegment
+import com.mibandhub.app.ui.components.SleepTrendChart
 import com.mibandhub.app.ui.components.displayColor
 import com.mibandhub.app.ui.components.label
 import com.mibandhub.app.ui.theme.Mint
@@ -73,7 +75,6 @@ import com.mibandhub.app.util.formatEpochDayShort
 import com.mibandhub.app.util.minuteOfDayToClock
 import java.time.Duration
 import java.time.LocalDate
-import java.time.LocalDateTime
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.launch
@@ -89,6 +90,21 @@ private const val GOOD_NIGHT_MINUTES = 7 * 60
 fun SleepScreen(vm: SleepViewModel) {
     val nights by vm.nights.collectAsStateWithLifecycle()
     val sleepSync by vm.sleepSync.collectAsStateWithLifecycle()
+    val devices by vm.devices.collectAsStateWithLifecycle()
+    val allNights by vm.allNights.collectAsStateWithLifecycle()
+    val deviceFilter by vm.deviceFilter.collectAsStateWithLifecycle()
+
+    // 设备筛选条：全部（合并）+ 每台已配对设备 + 历史数据 / 健康连接（有对应数据才出现）
+    val deviceOptions = remember(devices, allNights) {
+        buildList {
+            add(null to "全部")
+            devices.forEach { add(it.mac to it.name) }
+            if (allNights.any { it.deviceId.isBlank() }) add(DataSources.LEGACY to "历史数据")
+            if (allNights.any { it.deviceId == DataSources.HEALTH_CONNECT }) {
+                add(DataSources.HEALTH_CONNECT to "健康连接")
+            }
+        }
+    }
 
     // 进页面自动拉一次睡眠（SleepSyncManager 内部带去抖，反复切 tab 不折腾手环）
     LaunchedEffect(Unit) { vm.syncOnEnter() }
@@ -171,6 +187,17 @@ fun SleepScreen(vm: SleepViewModel) {
 
             // ---- 同步手环数据：和设备页的按钮同一套流程与状态（SleepSyncManager）----
             SyncCard(sleepSync = sleepSync, onSync = { vm.syncNow() })
+
+            // ---- 多设备筛选：全部 = 每天取记录更完整的那条合并显示 ----
+            if (deviceOptions.size > 2) {
+                Spacer(Modifier.height(10.dp))
+                FilterChipRow(
+                    options = deviceOptions.map { it.second },
+                    selectedIndex = deviceOptions.indexOfFirst { it.first == deviceFilter }.coerceAtLeast(0),
+                    accent = SleepIndigo,
+                    onSelect = { vm.setDeviceFilter(deviceOptions[it].first) },
+                )
+            }
             Spacer(Modifier.height(12.dp))
 
         if (selected == null) {
@@ -184,7 +211,12 @@ fun SleepScreen(vm: SleepViewModel) {
         }
 
         // ---- 选中夜晚（默认最新一晚，点趋势图可切换）----
-        NightDetailCard(night = selected, isLatest = selected.epochDay == latest?.epochDay)
+        NightDetailCard(
+            night = selected,
+            previous = nights.firstOrNull { it.epochDay < selected.epochDay },
+            isLatest = selected.epochDay == latest?.epochDay,
+            deviceLabel = deviceLabelFor(devices, selected.deviceId),
+        )
 
         Spacer(Modifier.height(12.dp))
 
@@ -294,7 +326,12 @@ private fun SyncCard(sleepSync: SleepSyncPhase, onSync: () -> Unit) {
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun NightDetailCard(night: SleepNightRecord, isLatest: Boolean) {
+private fun NightDetailCard(
+    night: SleepNightRecord,
+    previous: SleepNightRecord?,
+    isLatest: Boolean,
+    deviceLabel: String? = null,
+) {
     SectionCard(title = formatEpochDay(night.epochDay), accent = SleepIndigo) {
         Row(
             Modifier.fillMaxWidth(),
@@ -327,7 +364,8 @@ private fun NightDetailCard(night: SleepNightRecord, isLatest: Boolean) {
         Spacer(Modifier.height(16.dp))
 
         // 夜间睡眠基本都跨天（入睡 23:41、醒来次日 08:00），入睡和醒来各标日期，
-        // 一眼能分清是哪两天；已醒与桌面控件同口径 = 现在 − 该夜起床时间。
+        // 一眼能分清是哪两天。已醒 = 上一晚的醒来时刻 → 这一晚的入睡时刻之间的
+        // 清醒时间，不是「上次醒来到现在」——中间隔了多久就算多久。
         KeyValueRow(
             "入睡",
             "${formatEpochDay(bedDayEpoch(night))} ${minuteOfDayToClock(night.bedMinutes)}",
@@ -336,7 +374,13 @@ private fun NightDetailCard(night: SleepNightRecord, isLatest: Boolean) {
             "醒来",
             "${formatEpochDay(night.epochDay)} ${minuteOfDayToClock(night.wakeMinutes)}",
         )
-        KeyValueRow("已醒", formatDurationShort(sinceWakeMinutes(night)))
+        KeyValueRow(
+            "已醒",
+            awakeBetweenNights(previous, night)?.let { formatAwake(it) } ?: "--",
+        )
+        if (!deviceLabel.isNullOrBlank()) {
+            KeyValueRow("数据来源", deviceLabel)
+        }
     }
 }
 
@@ -344,13 +388,25 @@ private fun NightDetailCard(night: SleepNightRecord, isLatest: Boolean) {
 private fun bedDayEpoch(night: SleepNightRecord): Long =
     if (night.bedMinutes > night.wakeMinutes) night.epochDay - 1 else night.epochDay
 
-/** 从该夜起床时刻到现在过了多久（分钟）。epochDay 是醒来那天。 */
-private fun sinceWakeMinutes(night: SleepNightRecord): Int {
-    val wake = LocalDate.ofEpochDay(night.epochDay)
+/**
+ * 「已醒」口径：上一晚的醒来时刻 → 这一晚的入睡时刻之间的分钟数。
+ * 没有上一晚记录、或时间倒挂（数据异常，入睡早于上次醒来）时返回 null。
+ */
+private fun awakeBetweenNights(previous: SleepNightRecord?, night: SleepNightRecord): Int? {
+    previous ?: return null
+    val bed = LocalDate.ofEpochDay(bedDayEpoch(night))
         .atStartOfDay()
-        .plusMinutes(night.wakeMinutes.toLong())
-    return Duration.between(wake, LocalDateTime.now()).toMinutes().coerceAtLeast(0).toInt()
+        .plusMinutes(night.bedMinutes.toLong())
+    val wake = LocalDate.ofEpochDay(previous.epochDay)
+        .atStartOfDay()
+        .plusMinutes(previous.wakeMinutes.toLong())
+    val minutes = Duration.between(wake, bed).toMinutes()
+    return if (minutes >= 0) minutes.toInt() else null
 }
+
+/** 跨天的清醒时长按天显示（1天5h30m），普通情况沿用 h/m。 */
+private fun formatAwake(minutes: Int): String =
+    if (minutes >= 1440) "${minutes / 1440}天${formatDurationShort(minutes % 1440)}" else formatDurationShort(minutes)
 
 @Composable
 private fun ScorePill(score: Int) {
@@ -415,16 +471,36 @@ private fun TrendCard(
         )
         Spacer(Modifier.height(14.dp))
 
-        MiniBarChart(
-            values = ascending.map { it.totalMinutes.toFloat() },
+        SleepTrendChart(
+            nights = ascending,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(110.dp),
-            color = SleepIndigo.copy(alpha = 0.45f),
+                .height(230.dp),
             selectedIndex = selectedIndex,
-            selectedColor = SleepIndigo,
             onBarTap = { index -> onBarTap(ascending[index]) },
         )
+        Spacer(Modifier.height(8.dp))
+
+        // 分期图例：条内各段颜色的含义（数据没有分期的时刻，条内分段是按比例近似的）
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            listOf(SleepStage.DEEP, SleepStage.LIGHT, SleepStage.REM, SleepStage.AWAKE).forEach {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .width(8.dp)
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(it.displayColor()),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        it.label(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         ChartLabels(ascending = ascending, selectedIndex = selectedIndex)
 

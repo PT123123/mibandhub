@@ -14,6 +14,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mibandhub.app.ble.ConnectionState
 import com.mibandhub.app.data.BandPrefs
+import com.mibandhub.app.data.DeviceKind
 import com.mibandhub.app.data.MarketRepository
 import com.mibandhub.app.data.WatchfaceLibrary
 import com.mibandhub.app.data.WatchfaceRef
@@ -322,6 +323,15 @@ class WatchFaceViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------------
 
     private suspend fun runInstall(data: ByteArray) {
+        val kind = prefs.deviceKind.first()
+        if (!kind.isHuami) {
+            _phase.value = WatchFacePhase.Failure(
+                title = "小米手环 8 Pro 不支持这种表盘",
+                detail = "内置表盘是华米的 .bin 容器（UIHH 头），和手环 8 Pro 的表盘格式不通用。",
+                hint = "表盘请在「小米运动健康」里安装；通知、睡眠、心率已可由本应用接管。",
+            )
+            return
+        }
         preflight()?.let {
             _phase.value = it
             return

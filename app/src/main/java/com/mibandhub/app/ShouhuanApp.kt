@@ -26,6 +26,8 @@ class ShouhuanApp : Application() {
         // 是从机要立刻开始监听宣告，不能等用户打开界面才恢复。
         LinkManager.get(this)
         rebindListenerIfNeeded()
+        // 多设备 / 按设备打标的数据迁移（幂等；老单设备键 → 设备列表 + V2 数据键）
+        scope.launch { com.mibandhub.app.data.BandPrefs(this@ShouhuanApp).migrateLegacyData() }
     }
 
     /**
