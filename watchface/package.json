@@ -1,0 +1,15 @@
+{
+  "name": "miband5-watchface-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mi Band 5 表盘设计工作台：素材生成、打包、校验与预览",
+  "scripts": {
+    "build": "python tools/build.py",
+    "canvas": "python tools/make_canvas.py",
+    "inspect": "python tools/inspect.py"
+  },
+  "license": "CC0-1.0",
+  "dependencies": {
+    "watchface-js": "^0.5.0"
+  }
+}

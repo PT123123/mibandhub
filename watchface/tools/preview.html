@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mi Band 5 表盘预览台</title>
+<style>
+  :root { --bg:#0c0f15; --panel:#151a23; --line:#28303f; --txt:#e6edf6; --dim:#8b98ac; --accent:#35d0a0; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.5 "Microsoft YaHei", system-ui, sans-serif; }
+  header { padding:14px 22px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:14px; }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  header .tag { font-size:12px; color:var(--dim); }
+  main { display:flex; gap:24px; padding:24px; flex-wrap:wrap; align-items:flex-start; }
+  .stage { display:flex; flex-direction:column; align-items:center; gap:14px; }
+  .band { position:relative; padding:24px 34px; border-radius:34px; background:linear-gradient(180deg,#232a36,#171c24); box-shadow:0 18px 50px #0008; }
+  .band::before, .band::after { content:""; position:absolute; left:50%; transform:translateX(-50%); width:70px; height:60px;
+    background:linear-gradient(90deg,#1a202a,#2b3342,#1a202a); border-radius:10px; z-index:-1; }
+  .band::before { top:-54px; } .band::after { bottom:-54px; }
+  canvas#screen { width:378px; height:882px; image-rendering:pixelated; border-radius:14px; display:block; background:#0b0e13; }
+  .stage.light .band { background:linear-gradient(180deg,#d8dee8,#b7c0ce); }
+  .zoom-2 canvas#screen { width:252px; height:588px; }
+  .zoom-4 canvas#screen { width:504px; height:1176px; }
+  .panel { flex:1; min-width:320px; max-width:440px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
+  .panel h2 { font-size:14px; margin:0 0 12px; color:var(--accent); font-weight:600; }
+  .row { display:flex; align-items:center; gap:8px; margin-bottom:9px; }
+  .row label { width:70px; color:var(--dim); flex:none; }
+  .row input[type=text], .row input[type=number], .row select {
+    background:#0e1219; border:1px solid var(--line); color:var(--txt); border-radius:6px; padding:5px 8px; width:100%; font:inherit;
+  }
+  .row input[type=range] { flex:1; accent-color:var(--accent); }
+  .val { width:42px; text-align:right; font-variant-numeric:tabular-nums; color:var(--accent); }
+  .btns { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  button, .filebtn { background:#22303f; color:var(--txt); border:1px solid #35475c; border-radius:7px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button:hover, .filebtn:hover { background:#2b3d50; }
+  button.primary, .filebtn.primary { background:#164b3d; border-color:#21806a; color:#dffbf0; }
+  .filebtn input { display:none; }
+  .hint { font-size:12px; color:var(--dim); margin:6px 0 16px; }
+  .status { font-size:12px; padding:8px 10px; border-radius:6px; background:#0e1219; border:1px solid var(--line); margin-bottom:14px; }
+  .status.ok { color:#7be28f; } .status.err { color:#ff8c8c; }
+  .refgal { display:flex; gap:10px; margin-top:14px; }
+  .refgal figure { margin:0; text-align:center; font-size:11px; color:var(--dim); }
+  .refgal img { height:130px; image-rendering:pixelated; border:1px solid var(--line); border-radius:6px; }
+  hr { border:0; border-top:1px solid var(--line); margin:18px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mi Band 5 表盘预览台</h1>
+  <span class="tag">126×294 · 加载 src/ 后实时调时间 / 天气 / 电量 / 蓝牙 / 昨睡今起</span>
+</header>
+<main>
+  <div class="stage" id="stage">
+    <div class="band"><canvas id="screen" width="126" height="294"></canvas></div>
+    <div class="btns">
+      <button id="zoomBtn">缩放 3×</button>
+      <button id="lightBtn">浅色背景</button>
+      <button id="guideBtn">参考线：关</button>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>1. 加载素材</h2>
+    <div class="btns">
+      <label class="filebtn primary">选择 src 文件夹<input id="dirInput" type="file" webkitdirectory multiple></label>
+      <label class="filebtn">或选多个 PNG + JSON<input id="filesInput" type="file" multiple accept=".png,.json"></label>
+      <button id="demoBtn">载入示例表盘</button>
+    </div>
+    <div class="status" id="status">尚未加载素材。点「选择 src 文件夹」载入 build.py 生成的素材。</div>
+    <div class="hint">支持拖入文件。素材编号见 README.md；换目录后 watchface.json 会自动生效。</div>
+
+    <h2>2. 实时调参</h2>
+    <div class="row"><label>时间</label><input id="time" type="time" value="20:18"></div>
+    <div class="row"><label>日期</label>
+      <input id="month" type="number" min="1" max="12" value="12" style="width:66px">
+      <input id="day" type="number" min="1" max="31" value="24" style="width:66px">
+      <select id="weekday"><option>周一</option><option>周二</option><option>周三</option><option>周四</option><option>周五</option><option>周六</option><option>周日</option></select>
+    </div>
+    <div class="row"><label>电量</label><input id="battery" type="range" min="0" max="100" value="84"><span class="val" id="batteryVal">84</span></div>
+    <div class="row"><label>蓝牙</label><select id="bluetooth"><option value="1">已连接</option><option value="0">未连接</option></select></div>
+    <div class="row"><label>天气</label><select id="weather"></select></div>
+    <div class="row"><label>气温</label>
+      <input id="temp" type="number" value="12" style="width:80px"> 当前
+      <input id="high" type="number" value="16" style="width:66px"> 最高
+      <input id="low" type="number" value="6" style="width:66px"> 最低
+    </div>
+    <div class="row"><label>昨睡</label><input id="bed" type="time" value="23:30"><span class="hint" style="margin:0">借 SunsetTimeNumber</span></div>
+    <div class="row"><label>今起</label><input id="wake" type="time" value="07:10"><span class="hint" style="margin:0">借 Alarm.Number</span></div>
+    <div class="row"><label>步数</label><input id="steps" type="number" min="0" max="99999" value="4312"></div>
+
+    <hr>
+    <h2>内置表盘对照</h2>
+    <div class="refgal">
+      <figure><img src="../app/src/main/assets/watchfaces/digital-codex.png" alt="Digital Codex"><br>Digital Codex</figure>
+      <figure><img src="../app/src/main/assets/watchfaces/mint-minimal.png" alt="薄荷极简"><br>薄荷极简</figure>
+      <figure><img src="../app/src/main/assets/watchfaces/amber-minimal.png" alt="琥珀极简"><br>琥珀极简</figure>
+    </div>
+  </div>
+</main>
+<script>
+const W = 126, H = 294;
+// 与 config.json 默认布局一致；file:// 下 fetch 会被 CORS 拦，用这份兜底
+const DEFAULT_SPEC = {
+  Background:{Image:{X:0,Y:0,ImageIndex:107}},
+  Time:{Hours:{Tens:{X:9,Y:42,ImageIndex:0},Ones:{X:35,Y:42,ImageIndex:0}},
+        Minutes:{Tens:{X:66,Y:42,ImageIndex:0},Ones:{X:92,Y:42,ImageIndex:0}},
+        SunsetTimeNumber:{TopLeftX:44,TopLeftY:234,BottomRightX:103,BottomRightY:256,Alignment:'CenterLeft',SpacingX:0,ImageIndex:109},
+        SunsetTimeDelimiterImageIndex:119},
+  Date:{MonthAndDayAndYear:{Separate:{
+    Month:{TopLeftX:42,TopLeftY:118,BottomRightX:76,BottomRightY:146,Alignment:'CenterLeft',SpacingX:0,ImageIndex:10},
+    Day:{TopLeftX:84,TopLeftY:118,BottomRightX:118,BottomRightY:146,Alignment:'CenterLeft',SpacingX:0,ImageIndex:10}}},
+    CNWeekDays:{X:8,Y:124,ImageIndex:74,ImagesCount:7}},
+  Weather:{
+    Icon:{CustomIcon:{X:8,Y:166,ImageIndex:81,ImagesCount:26}},
+    Temperature:{
+      Current:{Number:{TopLeftX:38,TopLeftY:158,BottomRightX:108,BottomRightY:202,Alignment:'CenterRight',SpacingX:0,ImageIndex:20},MinusImageIndex:71,SuffixImageIndex:70},
+      Today:{Separate:{
+        Day:{Number:{TopLeftX:12,TopLeftY:204,BottomRightX:58,BottomRightY:224,Alignment:'CenterRight',SpacingX:0,ImageIndex:30},MinusImageIndex:71,SuffixImageIndex:70},
+        Night:{Number:{TopLeftX:68,TopLeftY:204,BottomRightX:116,BottomRightY:224,Alignment:'CenterRight',SpacingX:0,ImageIndex:30},MinusImageIndex:71,SuffixImageIndex:70}
+      }}
+    }
+  },
+  Status:{Bluetooth:{Coordinates:{X:102,Y:8},OnImageIndex:72,OffImageIndex:73}},
+  Battery:{BatteryText:{Number:{TopLeftX:40,TopLeftY:6,BottomRightX:101,BottomRightY:28,Alignment:'CenterLeft',SpacingX:0,ImageIndex:40},SuffixImageIndex:69},
+           BatteryIcon:{X:8,Y:11,ImageIndex:60,ImagesCount:9}},
+  Activity:{Steps:{Number:{TopLeftX:36,TopLeftY:246,BottomRightX:116,BottomRightY:284,Alignment:'CenterLeft',SpacingX:0,ImageIndex:50}}},
+  Alarm:{Number:{TopLeftX:44,TopLeftY:260,BottomRightX:103,BottomRightY:282,Alignment:'CenterLeft',SpacingX:0,ImageIndex:109},
+         DelimiterImageIndex:119,
+         OnImage:{X:106,Y:263,ImageIndex:120},OffImage:{X:106,Y:263,ImageIndex:121},NoDataImage:{X:106,Y:263,ImageIndex:122}}
+};
+const WEATHER_NAMES = ['未知','多云转晴','小雨','小雪','晴','阴','阵雨','小雪(昼)','雨夹雪','中雪','大雪','阵雨(2)','霾','雨雪','雾','轻雾','雷阵雨','雷雪','沙尘','大雨','冰雹','雨夹雪(2)','暴雨','雾霾','龙卷','特大暴雨'];
+const wsel = document.getElementById('weather');
+WEATHER_NAMES.forEach((n,i) => wsel.add(new Option(`${i} ${n}`, String(i))));
+wsel.value = '5';
+
+let images = {}, spec = null, showGuide = false;
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+const $ = id => document.getElementById(id);
+
+function setStatus(msg, cls = '') {
+  const el = $('status'); el.textContent = msg; el.className = 'status ' + cls;
+}
+async function loadFiles(fileList) {
+  const imgs = {}; let json = null;
+  await Promise.all(Array.from(fileList).map(f => new Promise(resolve => {
+    const base = f.name.toLowerCase();
+    if (/^\d+\.png$/.test(base)) {
+      const idx = parseInt(base, 10), img = new Image();
+      img.onload = () => { imgs[idx] = img; resolve(); };
+      img.onerror = resolve; img.src = URL.createObjectURL(f);
+    } else if (base === 'watchface.json') {
+      f.text().then(t => { try { json = JSON.parse(t); } catch(e) {} resolve(); });
+    } else resolve();
+  })));
+  if (!Object.keys(imgs).length) { setStatus('没找到 0.png 这类编号素材', 'err'); return; }
+  images = imgs; if (json) spec = json;
+  setStatus(`已加载 ${Object.keys(imgs).length} 张 PNG${spec ? ' + watchface.json' : '（沿用当前布局）'}`, 'ok');
+  render();
+}
+function drawPlace(p, value) {
+  if (!p) return;
+  const img = images[p.ImageIndex + (value || 0)];
+  if (img) ctx.drawImage(img, p.X, p.Y);
+}
+function drawNumber(n, value, extra = {}) {
+  if (!n) return;
+  let str = String(value);
+  const neg = str.startsWith('-');
+  if (neg) str = str.slice(1);
+  const digits = [...str].map(c => images[n.ImageIndex + Number(c)]).filter(Boolean);
+  if (!digits.length) return;
+  const w = digits[0].width, h = digits[0].height, gap = n.SpacingX || 0;
+  const total = digits.length * w + (digits.length - 1) * gap;
+  const boxW = n.BottomRightX - n.TopLeftX, boxH = n.BottomRightY - n.TopLeftY;
+  let x = n.TopLeftX;
+  if (n.Alignment === 'CenterRight' || n.Alignment === 'TopRight') x = n.BottomRightX - total;
+  else if (n.Alignment === 'Center') x = n.TopLeftX + (boxW - total) / 2;
+  const y = n.TopLeftY + (boxH - h) / 2;
+  if (neg) {
+    const minus = images[extra.minusIdx];
+    if (minus) ctx.drawImage(minus, x - minus.width, y + (h - minus.height) / 2);
+  }
+  digits.forEach((img, i) => ctx.drawImage(img, x + i * (w + gap), y));
+  const suf = images[extra.suffixIdx];
+  if (suf) ctx.drawImage(suf, x + total, y + (h - suf.height) / 2);
+}
+function drawHHMM(n, colonIdx, value) {
+  if (!n || !images[n.ImageIndex]) return;
+  const digits = [...String(value || '00:00').replace(':', '').padStart(4, '0').slice(0, 4)]
+    .map(c => images[n.ImageIndex + Number(c)]).filter(Boolean);
+  const colon = images[colonIdx];
+  if (digits.length !== 4 || !colon) return;
+  const w = digits[0].width, h = digits[0].height;
+  const total = 4 * w + colon.width;
+  const boxW = n.BottomRightX - n.TopLeftX, boxH = n.BottomRightY - n.TopLeftY;
+  const x = n.TopLeftX + (boxW - total) / 2;
+  const y = n.TopLeftY + (boxH - h) / 2;
+  digits.forEach((img, i) => ctx.drawImage(img, x + i * w + (i >= 2 ? colon.width : 0), y));
+  ctx.drawImage(colon, x + 2 * w, y + (h - colon.height) / 2);
+}
+function drawTemperature(t, value) {
+  if (!t) return;
+  drawNumber(t.Number, value, {minusIdx: t.MinusImageIndex, suffixIdx: t.SuffixImageIndex});
+}
+function drawGuides() {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(90,200,255,.35)'; ctx.lineWidth = 1;
+  ctx.strokeRect(2.5, 2.5, W - 5, H - 5);
+  ctx.strokeStyle = 'rgba(120,130,145,.35)';
+  for (let x = 0; x < W; x += 10) { ctx.beginPath(); ctx.moveTo(x+.5,0); ctx.lineTo(x+.5,H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 10) { ctx.beginPath(); ctx.moveTo(0,y+.5); ctx.lineTo(W,y+.5); ctx.stroke(); }
+  [[8,4,118,34],[8,42,118,104],[8,118,118,150],[8,160,118,224],[8,234,118,288]].forEach(([x0,y0,x1,y1]) => {
+    ctx.strokeStyle = 'rgba(255,154,61,.55)'; ctx.strokeRect(x0+.5,y0+.5,x1-x0,y1-y0);
+  });
+  ctx.restore();
+}
+function render() {
+  ctx.clearRect(0, 0, W, H);
+  if (spec?.Background?.Image) drawPlace(spec.Background.Image, 0);
+  else if (images[107]) ctx.drawImage(images[107], 0, 0);
+  if (!spec) { if (images[108]) ctx.drawImage(images[108], 0, 0); if (showGuide) drawGuides(); return; }
+
+  const t = $('time').value || '20:18', [hh, mm] = t.split(':').map(Number);
+  drawPlace(spec.Time?.Hours?.Tens, Math.floor(hh/10));
+  drawPlace(spec.Time?.Hours?.Ones, hh%10);
+  drawPlace(spec.Time?.Minutes?.Tens, Math.floor(mm/10));
+  drawPlace(spec.Time?.Minutes?.Ones, mm%10);
+
+  const bat = Number($('battery').value);
+  drawPlace(spec.Battery?.BatteryIcon, Math.min(8, Math.floor(bat*9/100)));
+  drawNumber(spec.Battery?.BatteryText?.Number, bat, {suffixIdx: spec.Battery?.BatteryText?.SuffixImageIndex});
+
+  const bt = spec.Status?.Bluetooth;
+  if (bt) {
+    const idx = Number($('bluetooth').value) ? bt.OnImageIndex : bt.OffImageIndex;
+    const img = images[idx];
+    if (img && bt.Coordinates) ctx.drawImage(img, bt.Coordinates.X, bt.Coordinates.Y);
+  }
+
+  drawNumber(spec.Date?.MonthAndDayAndYear?.Separate?.Month, $('month').value.padStart(2,'0'));
+  drawNumber(spec.Date?.MonthAndDayAndYear?.Separate?.Day, $('day').value.padStart(2,'0'));
+  const wd = ['周一','周二','周三','周四','周五','周六','周日'].indexOf($('weekday').value);
+  const weekSpec = spec.Date?.CNWeekDays || spec.Date?.ENWeekDays;
+  if (weekSpec) {
+    if (spec.Date.CNWeekDays) drawPlace(weekSpec, Math.max(0, wd));
+    else drawPlace(weekSpec, ['MON','TUE','WED','THU','FRI','SAT','SUN'].indexOf($('weekday').value));
+  }
+
+  drawPlace(spec.Weather?.Icon?.CustomIcon, Number($('weather').value));
+  drawTemperature(spec.Weather?.Temperature?.Current, $('temp').value);
+  drawTemperature(spec.Weather?.Temperature?.Today?.Separate?.Day, $('high').value);
+  drawTemperature(spec.Weather?.Temperature?.Today?.Separate?.Night, $('low').value);
+  drawHHMM(spec.Time?.SunsetTimeNumber, spec.Time?.SunsetTimeDelimiterImageIndex, $('bed').value);
+  drawHHMM(spec.Alarm?.Number, spec.Alarm?.DelimiterImageIndex, $('wake').value);
+  if (spec.Alarm?.OnImage) drawPlace(spec.Alarm.OnImage, 0);
+  drawNumber(spec.Activity?.Steps?.Number, $('steps').value);
+
+  if (showGuide) drawGuides();
+}
+['time','month','day','weekday','battery','bluetooth','weather','temp','high','low','bed','wake','steps'].forEach(id => {
+  $(id).addEventListener('input', () => { $('batteryVal').textContent = $('battery').value; render(); });
+});
+$('dirInput').addEventListener('change', e => loadFiles(e.target.files));
+$('filesInput').addEventListener('change', e => loadFiles(e.target.files));
+$('demoBtn').addEventListener('click', () => {
+  Promise.all(Array.from({length:123}, (_, i) => new Promise(res => {
+    const img = new Image(); img.onload = () => { images[i] = img; res(); };
+    img.onerror = res; img.src = `../src/${i}.png`;
+  }))).then(() => {
+    spec = DEFAULT_SPEC;
+    fetch('../src/watchface.json').then(r => r.json()).then(j => { spec = j; render(); }).catch(() => {});
+    setStatus(Object.keys(images).length ? `已载入 src/ 示例（${Object.keys(images).length} 张）` : 'src/ 暂无素材，先运行 python tools/build.py', Object.keys(images).length ? 'ok' : 'err');
+    render();
+  });
+});
+let zoom = 3;
+$('zoomBtn').addEventListener('click', e => {
+  zoom = zoom === 3 ? 2 : zoom === 2 ? 4 : 3;
+  $('stage').className = 'stage zoom-' + zoom + ($('stage').classList.contains('light') ? ' light' : '');
+  e.target.textContent = `缩放 ${zoom}×`;
+});
+$('lightBtn').addEventListener('click', e => {
+  $('stage').classList.toggle('light');
+  e.target.textContent = $('stage').classList.contains('light') ? '深色背景' : '浅色背景';
+});
+$('guideBtn').addEventListener('click', e => { showGuide = !showGuide; e.target.textContent = '参考线：' + (showGuide ? '开' : '关'); render(); });
+document.body.addEventListener('dragover', e => e.preventDefault());
+document.body.addEventListener('drop', e => { e.preventDefault(); loadFiles(e.dataTransfer.files); });
+render();
+</script>
+</body>
+</html>

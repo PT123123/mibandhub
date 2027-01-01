@@ -1,0 +1,353 @@
+{
+  "name": "ocean-night",
+  "label": "深海",
+  "model": "miband5",
+  "watchfaceId": "0x4D590007",
+  "palette": {
+    "bg": [
+      4,
+      10,
+      24
+    ],
+    "accent": [
+      80,
+      200,
+      255
+    ],
+    "big": [
+      220,
+      240,
+      255
+    ],
+    "small": [
+      120,
+      160,
+      200
+    ],
+    "dim": [
+      25,
+      45,
+      80
+    ],
+    "warm": [
+      120,
+      220,
+      255
+    ],
+    "cool": [
+      80,
+      180,
+      255
+    ],
+    "lowbat": [
+      255,
+      90,
+      110
+    ],
+    "bt": [
+      120,
+      220,
+      255
+    ],
+    "bed": [
+      120,
+      160,
+      200
+    ],
+    "wake": [
+      120,
+      220,
+      255
+    ]
+  },
+  "fonts": {
+    "time": {
+      "file": "impact.ttf",
+      "size": 74,
+      "box": [
+        28,
+        60
+      ],
+      "color": "cool",
+      "fit": true
+    },
+    "date": {
+      "file": "bahnschrift.ttf",
+      "size": 22,
+      "box": [
+        17,
+        20
+      ],
+      "color": "big"
+    },
+    "temp": {
+      "file": "bahnschrift.ttf",
+      "size": 24,
+      "box": [
+        16,
+        20
+      ],
+      "color": "big"
+    },
+    "minmax": {
+      "file": "bahnschrift.ttf",
+      "size": 9,
+      "box": [
+        7,
+        9
+      ],
+      "color": "small"
+    },
+    "high": {
+      "file": "bahnschrift.ttf",
+      "size": 12,
+      "box": [
+        10,
+        12
+      ],
+      "color": "warm"
+    },
+    "low": {
+      "file": "bahnschrift.ttf",
+      "size": 12,
+      "box": [
+        10,
+        12
+      ],
+      "color": "cool"
+    },
+    "bat": {
+      "file": "bahnschrift.ttf",
+      "size": 15,
+      "box": [
+        12,
+        14
+      ],
+      "color": "big"
+    },
+    "steps": {
+      "file": "ariblk.ttf",
+      "size": 34,
+      "box": [
+        25,
+        30
+      ],
+      "color": "small"
+    },
+    "week": {
+      "file": "msyhbd.ttc",
+      "size": 13,
+      "box": [
+        28,
+        18
+      ],
+      "color": "small"
+    },
+    "sleep": {
+      "file": "bahnschrift.ttf",
+      "size": 18,
+      "box": [
+        14,
+        18
+      ],
+      "color": "big"
+    },
+    "sleepLabel": {
+      "file": "msyhbd.ttc",
+      "size": 12,
+      "box": [
+        24,
+        18
+      ],
+      "color": "small"
+    }
+  },
+  "layout": {
+    "time": {
+      "hTens": [
+        35,
+        60
+      ],
+      "hOnes": [
+        63,
+        60
+      ],
+      "mTens": [
+        35,
+        124
+      ],
+      "mOnes": [
+        63,
+        124
+      ],
+      "colonX": 60
+    },
+    "battery": {
+      "bar": [
+        8,
+        7
+      ],
+      "text": [
+        [
+          36,
+          4
+        ],
+        [
+          84,
+          20
+        ]
+      ],
+      "bt": [
+        102,
+        4
+      ]
+    },
+    "date": {
+      "week": [
+        8,
+        30
+      ],
+      "month": [
+        [
+          42,
+          26
+        ],
+        [
+          76,
+          46
+        ]
+      ],
+      "day": [
+        [
+          84,
+          26
+        ],
+        [
+          118,
+          46
+        ]
+      ]
+    },
+    "weather": {
+      "icon": [
+        0,
+        198
+      ],
+      "current": [
+        [
+          30,
+          198
+        ],
+        [
+          66,
+          218
+        ]
+      ],
+      "low": [
+        [
+          68,
+          203
+        ],
+        [
+          86,
+          214
+        ]
+      ],
+      "high": [
+        [
+          94,
+          203
+        ],
+        [
+          112,
+          214
+        ]
+      ]
+    },
+    "sleep": {
+      "bedLabel": [
+        8,
+        244
+      ],
+      "bedTime": [
+        [
+          40,
+          242
+        ],
+        [
+          104,
+          260
+        ]
+      ],
+      "wakeLabel": [
+        8,
+        264
+      ],
+      "wakeTime": [
+        [
+          40,
+          262
+        ],
+        [
+          104,
+          280
+        ]
+      ]
+    },
+    "steps": {
+      "box": [
+        [
+          36,
+          246
+        ],
+        [
+          116,
+          284
+        ]
+      ],
+      "icon": [
+        14,
+        254,
+        30,
+        276
+      ]
+    }
+  },
+  "elements": {
+    "bluetooth": true,
+    "steps": false,
+    "sleepViaBorrowedSlots": true
+  },
+  "preview": {
+    "time": "20:18",
+    "month": "12",
+    "day": "24",
+    "weekday": 3,
+    "battery": 84,
+    "bluetooth": true,
+    "weather": 5,
+    "temp": 12,
+    "high": 16,
+    "low": 6,
+    "bed": "04:47",
+    "wake": "10:24",
+    "steps": 4312
+  },
+  "dividers": [
+    24,
+    58,
+    188,
+    234
+  ],
+  "timeColon": null,
+  "dateDot": [
+    78,
+    35
+  ],
+  "rangeSep": {
+    "x1": 88,
+    "x2": 92,
+    "y": 209
+  },
+  "background": "gradient"
+}

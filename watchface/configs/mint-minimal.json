@@ -1,0 +1,357 @@
+{
+  "name": "mint-minimal",
+  "label": "薄荷极简",
+  "model": "miband5",
+  "watchfaceId": "0x4D59000B",
+  "palette": {
+    "bg": [
+      11,
+      14,
+      19
+    ],
+    "accent": [
+      53,
+      208,
+      160
+    ],
+    "big": [
+      238,
+      242,
+      248
+    ],
+    "small": [
+      168,
+      178,
+      194
+    ],
+    "dim": [
+      58,
+      66,
+      82
+    ],
+    "warm": [
+      255,
+      178,
+      90
+    ],
+    "cool": [
+      111,
+      195,
+      255
+    ],
+    "lowbat": [
+      255,
+      96,
+      96
+    ],
+    "bt": [
+      90,
+      200,
+      255
+    ],
+    "bed": [
+      168,
+      178,
+      194
+    ],
+    "wake": [
+      53,
+      208,
+      160
+    ]
+  },
+  "fonts": {
+    "time": {
+      "file": "ariblk.ttf",
+      "size": 104,
+      "box": [
+        56,
+        70
+      ],
+      "color": "big",
+      "fit": true
+    },
+    "date": {
+      "file": "ariblk.ttf",
+      "size": 22,
+      "box": [
+        17,
+        20
+      ],
+      "color": "big"
+    },
+    "temp": {
+      "file": "ariblk.ttf",
+      "size": 24,
+      "box": [
+        16,
+        20
+      ],
+      "color": "big"
+    },
+    "minmax": {
+      "file": "ariblk.ttf",
+      "size": 9,
+      "box": [
+        7,
+        9
+      ],
+      "color": "small"
+    },
+    "high": {
+      "file": "ariblk.ttf",
+      "size": 12,
+      "box": [
+        10,
+        12
+      ],
+      "color": "warm"
+    },
+    "low": {
+      "file": "ariblk.ttf",
+      "size": 12,
+      "box": [
+        10,
+        12
+      ],
+      "color": "cool"
+    },
+    "bat": {
+      "file": "ariblk.ttf",
+      "size": 15,
+      "box": [
+        12,
+        14
+      ],
+      "color": "big"
+    },
+    "steps": {
+      "file": "ariblk.ttf",
+      "size": 34,
+      "box": [
+        25,
+        30
+      ],
+      "color": "small"
+    },
+    "week": {
+      "file": "msyhbd.ttc",
+      "size": 13,
+      "box": [
+        28,
+        18
+      ],
+      "color": "small"
+    },
+    "sleep": {
+      "file": "ariblk.ttf",
+      "size": 18,
+      "box": [
+        14,
+        18
+      ],
+      "color": "big"
+    },
+    "sleepLabel": {
+      "file": "msyhbd.ttc",
+      "size": 12,
+      "box": [
+        24,
+        18
+      ],
+      "color": "small"
+    }
+  },
+  "layout": {
+    "time": {
+      "hTens": [
+        7,
+        28
+      ],
+      "hOnes": [
+        63,
+        28
+      ],
+      "mTens": [
+        7,
+        102
+      ],
+      "mOnes": [
+        63,
+        102
+      ],
+      "colonX": 60
+    },
+    "battery": {
+      "bar": [
+        8,
+        7
+      ],
+      "text": [
+        [
+          36,
+          4
+        ],
+        [
+          84,
+          20
+        ]
+      ],
+      "bt": [
+        102,
+        4
+      ]
+    },
+    "date": {
+      "week": [
+        8,
+        180
+      ],
+      "month": [
+        [
+          42,
+          176
+        ],
+        [
+          76,
+          196
+        ]
+      ],
+      "day": [
+        [
+          84,
+          176
+        ],
+        [
+          118,
+          196
+        ]
+      ]
+    },
+    "weather": {
+      "icon": [
+        0,
+        210
+      ],
+      "current": [
+        [
+          30,
+          210
+        ],
+        [
+          66,
+          230
+        ]
+      ],
+      "low": [
+        [
+          78,
+          215
+        ],
+        [
+          98,
+          227
+        ]
+      ],
+      "high": [
+        [
+          105,
+          215
+        ],
+        [
+          125,
+          227
+        ]
+      ]
+    },
+    "sleep": {
+      "bedLabel": [
+        8,
+        252
+      ],
+      "bedTime": [
+        [
+          40,
+          250
+        ],
+        [
+          104,
+          268
+        ]
+      ],
+      "wakeLabel": [
+        8,
+        274
+      ],
+      "wakeTime": [
+        [
+          40,
+          272
+        ],
+        [
+          104,
+          290
+        ]
+      ]
+    },
+    "steps": {
+      "box": [
+        [
+          36,
+          246
+        ],
+        [
+          116,
+          284
+        ]
+      ],
+      "icon": [
+        14,
+        254,
+        30,
+        276
+      ]
+    }
+  },
+  "elements": {
+    "bluetooth": true,
+    "steps": false,
+    "sleepViaBorrowedSlots": true
+  },
+  "preview": {
+    "time": "20:18",
+    "month": "12",
+    "day": "24",
+    "weekday": 3,
+    "battery": 84,
+    "bluetooth": true,
+    "weather": 5,
+    "temp": 12,
+    "high": 16,
+    "low": 6,
+    "bed": "04:47",
+    "wake": "10:24",
+    "steps": 4312
+  },
+  "dividers": [
+    24,
+    174,
+    208,
+    244
+  ],
+  "timeColon": null,
+  "dateDot": [
+    78,
+    186
+  ],
+  "rangeSep": {
+    "x1": 100,
+    "x2": 104,
+    "y": 221
+  },
+  "background": "minimal",
+  "timeSeparator": {
+    "y": 100,
+    "color": "accent"
+  }
+}
