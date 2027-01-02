@@ -193,7 +193,11 @@
   调试通道保留：adb 发 `am start -n com.mibandhub.app/.MainActivity -a
   com.mibandhub.app.action.DEBUG_INSTALL --es target faces|rpk|applist
   [--es path <app可读路径>] [--es name <表盘名>]`，结果看 logcat tag DebugInstall
-  （经 MainActivity 转发，服务非导出）。V1 SPP 会话里 protocol==V1（OronBox 目录
+  （经 MainActivity 转发，服务非导出）。**path 注意**：这台 ColorOS 上 App 读不了
+  自己的 `/sdcard/Android/data/.../files/`（EACCES），要把 rpk 放进内部存储：
+  `adb push xxx.rpk /data/local/tmp/ && adb shell run-as com.mibandhub.app
+  cp /data/local/tmp/xxx.rpk files/xxx.rpk`，path 填
+  `/data/data/com.mibandhub.app/files/xxx.rpk`。V1 SPP 会话里 protocol==V1（OronBox 目录
   写死 m67=sppV1，一致）；WF_LIST 日志已带 id/名字明细便于排查。
 
 ## 真机实测记下的几条（改代码前先看）
