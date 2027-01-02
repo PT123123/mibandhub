@@ -19,7 +19,7 @@ import sys
 from PIL import Image, ImageDraw
 
 DEFAULT_PROJECT = r"C:\Users\ted\Desktop\project\gymbuddy"
-OUT = os.path.join("src", "common", "logo.png")
+OUT = os.path.join("src", "common", "icon.png")
 
 # 手环图标画布：96x96。Vela manifest 文档写 192x192，但 8 Pro 真机上
 # 192 会被桌面按原尺寸铺进宫格（占 2×2/3×3 格），其他正常显示成 1×1 的
@@ -27,14 +27,15 @@ OUT = os.path.join("src", "common", "logo.png")
 SIZE = 96
 SS = 4
 
-# 深色圆底：和手环主题背景一致，AMOLED 上不突兀；圆形适配手环桌面的圆形遮罩
-BG_COLOR = (16, 22, 29, 255)  # #10161D
+# 灰色圆底：手环桌面是纯黑，纯黑/近黑的圆底会和背景糊在一起、显脏；
+# 中灰圆把图标轮廓立起来，蓝杠铃在灰底上对比也够。别改回深色。
+BG_COLOR = (84, 92, 103, 255)  # #545C67
 
 # 原版矢量（24 单位坐标系，ic_launcher_foreground.xml 里的 group）
 # 杠铃整体 x: 2 -> 22, y: 7.6 -> 16.4
 GLYPH_X0, GLYPH_X1 = 2.0, 22.0
 GLYPH_Y0, GLYPH_Y1 = 7.6, 16.4
-GLYPH_W_RATIO = 0.74  # 杠铃占图标的宽度比例（圆形遮罩内留边）
+GLYPH_W_RATIO = 0.80  # 杠铃占图标的宽度比例（96px 下略放大，太瘦会发糊）
 
 SILVER_STOPS = [(0.0, "#F0F4F7"), (0.45, "#B9C4CD"), (1.0, "#7A8792")]
 BLUE_STOPS = [(0.0, "#A8E6FF"), (0.45, "#5CC8FF"), (1.0, "#2B82C4")]

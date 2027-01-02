@@ -29,11 +29,8 @@
     </div>
 
     <div class="card-row" style="margin-top: 11px;">
-      <div class="btn" style="flex: 1; margin-right: 8px;" onclick="openHistory">
+      <div class="btn" style="flex: 1;" onclick="openHistory">
         <text class="btn-text-strong">今日记录</text>
-      </div>
-      <div class="btn" style="flex: 1;" onclick="openSettings">
-        <text class="btn-text">设置 / 同步</text>
       </div>
     </div>
 
@@ -120,7 +117,7 @@ export default {
     }
     this.footerHint = pendingSets > 0
       ? (pendingSets + ' 组待同步 · 连接后自动补传')
-      : (s.connected ? '抬腕记组，回到手机自动入账' : '在设置里配对手机，或打开 gymbuddy')
+      : (s.connected ? '抬腕记组，回到手机自动入账' : '等手机连上后自动同步，离线可先记')
   },
 
   openWorkout() {
@@ -131,9 +128,6 @@ export default {
     router.push({ uri: '/pages/history' })
   },
 
-  openSettings() {
-    router.push({ uri: '/pages/settings' })
-  }
 }
 </script>
 

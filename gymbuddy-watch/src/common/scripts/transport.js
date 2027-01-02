@@ -186,7 +186,7 @@ export function call(method, path, body) {
     httpConfig(function (cfg) {
       var tryHttp = function (icErr) {
         if (cfg.mode === 'http') {
-          reject(cfg.host && cfg.token ? icErr : error('未连接手机：请先在设置里配对', -3))
+          reject(cfg.host && cfg.token ? icErr : error('未连接手机：等系统通道连上再试', -3))
           return
         }
         httpCall(cfg, method, path, body).then(resolve, function (httpErr) {
