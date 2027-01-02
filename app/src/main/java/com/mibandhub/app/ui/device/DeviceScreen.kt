@@ -30,9 +30,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mibandhub.app.ble.ConnectionState
 import com.mibandhub.app.data.Pairing
+import com.mibandhub.app.ui.components.FilterChipRow
 import com.mibandhub.app.ui.components.KeyValueRow
 import com.mibandhub.app.ui.components.NavRow
 import com.mibandhub.app.ui.components.NoticeBanner
+import com.mibandhub.app.ui.components.SectionCard
 import com.mibandhub.app.ui.components.StatusDot
 import com.mibandhub.app.ui.theme.Mint
 import com.mibandhub.app.ui.theme.NotifyAmber
@@ -52,6 +54,10 @@ object DeviceRoutes {
     const val REMIND = "device-remind"
     const val WIDGET = "device-widget"
     const val PAIR = "device-pair"
+
+    // ---- 数据中转（页面本体在 relay/ui，入口收在设备页目录里）----
+    const val RELAY = "device-relay"
+    const val RELAY_ADVANCED = "device-relay-advanced"
 
     // ---- 小米手环 8 Pro 专属 ----
     const val XIAOMI_ALARM = "device-xiao-alarm"
@@ -241,6 +247,27 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
         }
 
         Spacer(Modifier.height(12.dp))
+
+        // ---- 快速切换：配对了多台手环时，一键切到另一台并自动连接 ----
+        if (devices.size >= 2) {
+            SectionCard(title = "快速切换", accent = StepBlue) {
+                Text(
+                    "多台手环可以同时配对，点一下就切过去并自动连接；" +
+                        "心率 / 睡眠 / 电量数据按设备分开保存。",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                val activeIndex = devices.indexOfFirst { it.mac == mac }.coerceAtLeast(0)
+                FilterChipRow(
+                    options = devices.map { it.name },
+                    selectedIndex = activeIndex,
+                    onSelect = { idx -> vm.quickSwitch(devices[idx].mac) },
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
         if (deviceKind.isHuami) {
             Text(
                 "下面每一项都要点进去才改得到 —— 目录上只显示当前状态。",
@@ -339,6 +366,15 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
             subtitle = "把电量 / 睡眠 / 心率三个控件钉到桌面",
             accent = Mint,
             onClick = { onNavigate(DeviceRoutes.WIDGET) },
+        )
+        Spacer(Modifier.height(10.dp))
+
+        // ---- 数据中转（原底栏「中转」tab，收进设备页避免占一格导航）----
+        NavRow(
+            title = "数据中转",
+            subtitle = "把心率 / 睡眠 / 通知同步给电脑端；服务端设置与日志在二级页",
+            accent = StepBlue,
+            onClick = { onNavigate(DeviceRoutes.RELAY) },
         )
         Spacer(Modifier.height(10.dp))
 

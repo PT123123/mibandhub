@@ -49,7 +49,9 @@ import com.mibandhub.app.ui.components.CollapsibleSection
 import com.mibandhub.app.ui.components.FilterChipRow
 import com.mibandhub.app.ui.components.KeyValueRow
 import com.mibandhub.app.ui.components.NoticeBanner
+import com.mibandhub.app.ui.components.NavRow
 import com.mibandhub.app.ui.components.SectionCard
+import com.mibandhub.app.ui.components.SubPage
 import com.mibandhub.app.ui.components.StatusDot
 import com.mibandhub.app.ui.components.SwitchSettingRow
 import com.mibandhub.app.ui.theme.NotifyAmber
@@ -57,14 +59,18 @@ import com.mibandhub.app.ui.theme.StepBlue
 import com.mibandhub.app.util.formatClockTime
 
 /**
- * 数据中转页面：发现节点 / 手动+自动同步 / 服务端设置 / 实时日志。
+ * 数据中转页面：发现节点 / 手动+自动同步 / 待同步预览。
+ *
+ * 这一页只放「常用 + 误触也无妨」的东西；服务端设置（模式 / 别名 / 中转地址）
+ * 和同步日志是深水区 —— 误改地址、误清日志都很麻烦，日志又长又不好看，
+ * 全部收进 [RelayAdvancedPage]，从页面底部的「服务端与日志」进去。
  *
  * 默认走「局域网中转」—— 冷启动即组播宣告并开放 /info、/snapshot，供电脑端
  * health-motion 自动发现与拉取；「模拟中转」只在手机内环路跑、不触网，供调试用。
- * 组播不通可在地址栏手填 IP:18765，协议细节见 README「数据中转」一节。
+ * 组播不通可在「服务端与日志」页手填 IP:18765，协议细节见 README「数据中转」一节。
  */
 @Composable
-fun RelayScreen(vm: RelayViewModel) {
+fun RelayScreen(vm: RelayViewModel, onAdvanced: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val devices by vm.devices.collectAsStateWithLifecycle()
     val config by vm.config.collectAsStateWithLifecycle()
@@ -270,6 +276,31 @@ fun RelayScreen(vm: RelayViewModel) {
 
         Spacer(Modifier.height(12.dp))
 
+        // ---- 服务端设置 / 同步日志：不放在第一层（误触改地址、清日志都很麻烦）----
+        NavRow(
+            title = "服务端与日志",
+            subtitle = "中转模式、本机别名、中转地址、同步日志",
+            badge = if (logs.isNotEmpty()) "${logs.size} 条" else null,
+            accent = NotifyAmber,
+            onClick = onAdvanced,
+        )
+
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/**
+ * 中转的深水区：服务端设置（模式 / 别名 / 中转地址）+ 同步日志。
+ *
+ * 故意收在二级页：这些是一次性的接入配置和排障信息，不是日常要碰的开关 ——
+ * 放在第一层，手指一滑就是改地址 / 清日志。
+ */
+@Composable
+fun RelayAdvancedPage(vm: RelayViewModel, onBack: () -> Unit) {
+    val config by vm.config.collectAsStateWithLifecycle()
+    val logs by vm.logs.collectAsStateWithLifecycle()
+
+    SubPage("服务端与日志", onBack) {
         // ---- 服务端设置 ----
         SectionCard(title = "服务端设置", accent = NotifyAmber) {
             val modeOptions = listOf("模拟中转", "局域网中转")
@@ -305,11 +336,12 @@ fun RelayScreen(vm: RelayViewModel) {
 
         Spacer(Modifier.height(12.dp))
 
-        // ---- 同步日志 ----
+        // ---- 同步日志（默认收起；每条日志换行显示，不再横向溢出）----
         CollapsibleSection(
             title = "同步日志",
             accent = MaterialTheme.colorScheme.primary,
-            badge = if (logs.isNotEmpty()) "${logs.size}" else null,
+            badge = if (logs.isNotEmpty()) "${logs.size} 条" else null,
+            initiallyExpanded = false,
             headerTrailing = {
                 if (logs.isNotEmpty()) {
                     TextButton(onClick = vm::clearLogs) { Text("清空", color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -324,9 +356,9 @@ fun RelayScreen(vm: RelayViewModel) {
                     modifier = Modifier.padding(vertical = 6.dp),
                 )
             } else {
-                LazyColumn(modifier = Modifier.height((logs.size.coerceAtMost(8) * 30).dp + 8.dp)) {
+                LazyColumn(modifier = Modifier.height((logs.size.coerceAtMost(8) * 44).dp + 8.dp)) {
                     items(logs.reversed()) { entry ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                             Text(
                                 formatClockTime(entry.atMillis),
                                 style = MaterialTheme.typography.labelMedium,
@@ -341,14 +373,13 @@ fun RelayScreen(vm: RelayViewModel) {
                                     RelayLogLevel.WARN -> NotifyAmber
                                     RelayLogLevel.INFO -> MaterialTheme.colorScheme.onSurface
                                 },
+                                modifier = Modifier.weight(1f),
                             )
                         }
                     }
                 }
             }
         }
-
-        Spacer(Modifier.height(24.dp))
     }
 }
 

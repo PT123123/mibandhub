@@ -277,6 +277,25 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 设备页「快速切换」：切到目标设备并立刻连接。
+     *
+     * 和 [switchDevice] 的区别：那个只切不连（等自动连接或手动点「连接手环」），
+     * 这里一步到位 —— 点哪个 chip 就断旧连新；连失败会在设备页给出原因。
+     * 点的是当前设备时不动（避免把好好的连接断掉重连）。
+     */
+    fun quickSwitch(mac: String) {
+        linking?.cancel()
+        linking = null
+        viewModelScope.launch {
+            if (prefs.mac.first() == mac) return@launch
+            disconnect()
+            prefs.setActiveDevice(mac)
+            _error.value = null
+            connect()
+        }
+    }
+
     /** 改设备显示名（不影响连接）。 */
     fun renameDevice(mac: String, name: String) {
         viewModelScope.launch { prefs.renameDevice(mac, name) }

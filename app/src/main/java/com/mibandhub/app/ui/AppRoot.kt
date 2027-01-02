@@ -8,7 +8,6 @@ import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Watch
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -82,6 +81,7 @@ import com.mibandhub.app.ui.sleep.SleepViewModel
 import com.mibandhub.app.ui.watchface.WatchFaceScreen
 import com.mibandhub.app.ui.watchface.WatchFaceViewModel
 import com.mibandhub.app.relay.RelayViewModel
+import com.mibandhub.app.relay.ui.RelayAdvancedPage
 import com.mibandhub.app.relay.ui.RelayScreen
 import com.mibandhub.app.service.FindPhoneAlert
 
@@ -94,7 +94,6 @@ private val Tabs = listOf(
     Tab("notify", "通知", Icons.Rounded.Notifications),
     Tab("watchface", "表盘", Icons.Rounded.Wallpaper),
     Tab("device", "设备", Icons.Rounded.Watch),
-    Tab("relay", "中转", Icons.Rounded.Sync),
 )
 
 /**
@@ -297,8 +296,19 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
             composable(DeviceRoutes.PAIRING_FORM) {
                 PairingScreen(deviceVm, onDone = { nav.popBackStack() })
             }
-            // 数据中转：独立的底部 tab，发现节点 / 后台同步 / 日志都在这一页
-            composable("relay") { RelayScreen(relayVm) }
+            // 数据中转：不再占一格底栏，从设备页目录进来。
+            // 服务端设置 / 同步日志这类误触了麻烦的东西，再往深一层（relay-advanced）。
+            composable(DeviceRoutes.RELAY) {
+                RelayScreen(
+                    vm = relayVm,
+                    onAdvanced = {
+                        nav.navigate(DeviceRoutes.RELAY_ADVANCED) { launchSingleTop = true }
+                    },
+                )
+            }
+            composable(DeviceRoutes.RELAY_ADVANCED) {
+                RelayAdvancedPage(relayVm) { nav.popBackStack() }
+            }
         }
     }
 
