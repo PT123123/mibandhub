@@ -21,8 +21,10 @@ from PIL import Image, ImageDraw
 DEFAULT_PROJECT = r"C:\Users\ted\Desktop\project\gymbuddy"
 OUT = os.path.join("src", "common", "logo.png")
 
-# 手环图标画布：192x192（Vela manifest 官方建议尺寸），4x 超采样抗锯齿
-SIZE = 192
+# 手环图标画布：96x96。Vela manifest 文档写 192x192，但 8 Pro 真机上
+# 192 会被桌面按原尺寸铺进宫格（占 2×2/3×3 格），其他正常显示成 1×1 的
+# 三方快应用用的都是 96×96 —— 以真机为准。
+SIZE = 96
 SS = 4
 
 # 深色圆底：和手环主题背景一致，AMOLED 上不突兀；圆形适配手环桌面的圆形遮罩

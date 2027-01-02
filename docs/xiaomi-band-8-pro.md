@@ -167,13 +167,22 @@
   OronBox `protos/xiaomi/wear_thirdparty_app.proto`（与 Gadgetbridge 同源）。
   注意 8 Pro 快应用上限 20 个；手环同一时间只服务一个连接，安装前别让别的 App 占着。
   首个安装对象是 GymBuddy（`com.pt123123.gymbuddy`，gymbuddy-watch 工程）。
-  GymBuddy 踩过的两个坑（2027-01-02 修复）：
-  - **图标必须是 192x192**（Vela manifest 文档原文「提供 192x192 大小的即可」）。
-    之前给的 96x96 在手环桌面上显示成 2x2 平铺的小块；图标用
-    `gymbuddy-watch/tools/make-icon.py` 照手机版 gymbuddy 的矢量重画
-    （渐变蓝杠铃片 + 银杆，深色圆底），别随手放占位图。
+  GymBuddy 踩过的坑与结论（2027-01-02）：
+  - **图标用 96x96**（真机基准）：manifest 文档写的「192x192」不适用于 8 Pro 桌面——
+    192 会被按原尺寸铺进宫格（占 2×2/3×3 格）；其他显示成 1×1 的三方快应用全是 96×96。
+    图标用 `gymbuddy-watch/tools/make-icon.py` 照手机版 gymbuddy 的矢量重画
+    （渐变蓝杠铃片 + 银杆、深色圆底），别随手放占位图。
+  - **覆盖安装不刷新图标**：手环解包时应用名/版本号都更新，但桌面的图标一直停在
+    首次安装提取的那张（连着两版都不刷）。两条对策都用上了：
+    ① 图标换新路径（logo.png → icon.png，防解包同名文件不覆盖）；
+    ② **卸载后全新安装**——调试通道的 target=uninstall（协议见下）。
+  - **快应用卸载协议（真机探测出）**：`type=20 id=3`，payload field 5 =
+    `uninstall_request{package_name=1}`；手环**静默执行不回复**，结果用
+    GET_INSTALLED_LIST 核对。id=3 + install_request 形状（field 2）无反应。
+  - **调试通道安装要用 rpk 的真实 versionCode**：早前写死 114514，每次 prepare 都
+    宣告同一版本号，也是图标不刷新的诱因之一；已改用 manifest 里的真实值。
   - **手环会按包名缓存旧版本的图标和应用名**：改了 logo / name 后光 versionCode+1
-    重装，桌面上可能还是旧的；看到旧图标先在手环上卸载该应用再装新 rpk。
+    重装，桌面上可能还是旧的；看到旧图标先卸载再装。
   - **字号下限 18px**（designWidth 336 = 1 CSS px 对 1 物理px，18px 只有 9dp）：
     再小的字在手上根本看不清，body 文本给 21~22px，标题 32px 起。
 
@@ -191,9 +200,9 @@
     partSize = chunkSize − 4（OronBox `_sendV1File`），分片裸发无 SAR（SAR 仅 V2 启动，
     `if (!sppV1) sar.start()`）。
   调试通道保留：adb 发 `am start -n com.mibandhub.app/.MainActivity -a
-  com.mibandhub.app.action.DEBUG_INSTALL --es target faces|rpk|applist
-  [--es path <app可读路径>] [--es name <表盘名>]`，结果看 logcat tag DebugInstall
-  （经 MainActivity 转发，服务非导出）。**path 注意**：这台 ColorOS 上 App 读不了
+  com.mibandhub.app.action.DEBUG_INSTALL --es target faces|rpk|applist|uninstall
+  [--es path <app可读路径>] [--es name <表盘名>] [--es pkg <快应用包名>]`，结果看
+  logcat tag DebugInstall（经 MainActivity 转发，服务非导出）。**path 注意**：这台 ColorOS 上 App 读不了
   自己的 `/sdcard/Android/data/.../files/`（EACCES），要把 rpk 放进内部存储：
   `adb push xxx.rpk /data/local/tmp/ && adb shell run-as com.mibandhub.app
   cp /data/local/tmp/xxx.rpk files/xxx.rpk`，path 填

@@ -112,6 +112,7 @@ object XiaomiCommands {
     const val THIRDPARTY_GET_LIST = 0
     const val THIRDPARTY_PREPARE_INSTALL = 1
     const val THIRDPARTY_REPORT_RESULT = 2
+const val THIRDPARTY_UNINSTALL = 3
 
     // ---- Calendar（type 12）----
     const val CALENDAR_SET = 1
@@ -816,4 +817,17 @@ object XiaomiCommands {
      */
     fun thirdpartyGetInstalledList(): ByteArray =
         cmd(TYPE_THIRDPARTY_APP, THIRDPARTY_GET_LIST) {}
+
+    /**
+     * 快应用卸载：ThirdpartyApp（type=20）id=3 UNINSTALL_APP，
+     * payload field 5 = uninstall_request{package_name=1}。
+     * 手环**不回复**（静默卸载），成没成用 GET_INSTALLED_LIST 核对。
+     * 2027-01-02 真机探测确认：id=3 + field 5 生效；id=3 + field 2（install_request
+     * 形状）无反应。GB 的 xiaomi.proto 没有 ThirdpartyApp，OronBox 也只做安装，
+     * 这组字段号是拿已装应用试出来的。
+     */
+    fun thirdpartyUninstall(packageName: String): ByteArray =
+        cmd(TYPE_THIRDPARTY_APP, THIRDPARTY_UNINSTALL) {
+            message(22, PbWriter().message(5, PbWriter().string(1, packageName)))
+        }
 }

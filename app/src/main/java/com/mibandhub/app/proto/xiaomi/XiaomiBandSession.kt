@@ -2381,6 +2381,19 @@ class XiaomiBandSession(
         log("请求安装快应用「$appName」($packageName v$versionCode, ${bytes.size} 字节)")
     }
 
+    /**
+     * 快应用卸载（type=20 id=3，payload uninstall_request{package_name=1}）。
+     * 手环静默执行、不回复 —— 成没成用 GET_INSTALLED_LIST 核对。
+     */
+    fun uninstallXiaoApp(packageName: String) {
+        if (!_authenticated.value) {
+            Log.i(TAG_DEBUG_APP, "卸载失败：会话未连接手环")
+            return
+        }
+        log("卸载快应用 $packageName")
+        sendCommand(XiaomiCommands.thirdpartyUninstall(packageName))
+    }
+
     /** ThirdpartyApp（type=20）：快应用安装的 prepare 应答与安装结果。 */
     private fun handleThirdpartyApp(pb: PbReader) {
         val subtype = pb.int(2)
@@ -2449,7 +2462,11 @@ class XiaomiBandSession(
                 }
             }
 
-            else -> log("未处理的快应用命令 subtype=$subtype")
+            else -> {
+                val payload = tpa?.dump() ?: "(无 payload)"
+                log("未处理的快应用命令 subtype=$subtype payload=$payload")
+                Log.i(TAG_DEBUG_APP, "ThirdpartyApp subtype=$subtype payload=$payload")
+            }
         }
     }
 

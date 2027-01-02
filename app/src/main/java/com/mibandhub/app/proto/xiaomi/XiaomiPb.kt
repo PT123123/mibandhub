@@ -148,6 +148,30 @@ class PbReader(private val data: ByteArray) {
     fun double(field: Int): Double =
         fields[field]?.lastOrNull()?.let { java.lang.Double.longBitsToDouble(it.fixed64) } ?: 0.0
 
+    /**
+     * 调试用：把全部字段摊开成一行可读文本（探测未知应答时看结构用）。
+     * 长度受限的字段先试 UTF-8，不像文本再试嵌套消息，最后退到 hex。
+     */
+    fun dump(): String = fields.entries.sortedBy { it.key }.joinToString(", ") { (field, list) ->
+        list.joinToString("|") { f ->
+            when {
+                f.bytes != null -> "$field=${describeBytes(f.bytes!!)}"
+                f.fixed64 != 0L -> "$field=0x${java.lang.Long.toHexString(f.fixed64)}"
+                else -> "$field=${f.varint}"
+            }
+        }
+    }
+
+    private fun describeBytes(b: ByteArray): String {
+        if (b.isEmpty()) return "empty"
+        if (b.all { it in 0x20..0x7e }) return "\"${b.toString(Charsets.UTF_8).take(48)}\""
+        runCatching { PbReader(b) }.getOrNull()?.let { nested ->
+            val d = nested.dump()
+            if (d.isNotBlank()) return "{${d.take(120)}}"
+        }
+        return b.take(12).joinToString(" ") { "%02x".format(it) } + (if (b.size > 12) "…" else "")
+    }
+
     private fun parse() {
         var pos = 0
         while (pos < data.size) {

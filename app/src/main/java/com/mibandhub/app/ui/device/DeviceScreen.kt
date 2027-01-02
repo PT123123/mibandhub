@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mibandhub.app.ble.ConnectionState
 import com.mibandhub.app.data.Pairing
-import com.mibandhub.app.ui.components.FilterChipRow
 import com.mibandhub.app.ui.components.KeyValueRow
 import com.mibandhub.app.ui.components.NavRow
 import com.mibandhub.app.ui.components.NoticeBanner
@@ -248,22 +247,70 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
-        // ---- 快速切换：配对了多台手环时，一键切到另一台并自动连接 ----
-        if (devices.size >= 2) {
-            SectionCard(title = "快速切换", accent = StepBlue) {
-                Text(
-                    "多台手环可以同时配对，点一下就切过去并自动连接；" +
-                        "心率 / 睡眠 / 电量数据按设备分开保存。",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                val activeIndex = devices.indexOfFirst { it.mac == mac }.coerceAtLeast(0)
-                FilterChipRow(
-                    options = devices.map { it.name },
-                    selectedIndex = activeIndex,
-                    onSelect = { idx -> vm.quickSwitch(devices[idx].mac) },
-                )
+        // ---- 我的手环：配对了几台就列几台，在线状态一眼可见 ----
+        // 同一时间只有一条连接，所以「在线」只可能是当前那台；其余显示不在线，
+        // 点「切换」就断旧连新（不在旁边的不消失——下次带上手环也能随时切）。
+        if (devices.isNotEmpty()) {
+            SectionCard(
+                title = if (devices.size >= 2) "快速切换" else "我的手环",
+                accent = StepBlue,
+            ) {
+                devices.forEachIndexed { index, device ->
+                    val isActive = device.mac == mac
+                    val online = isActive && connected
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StatusDot(online)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    device.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isActive) Mint else MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (isActive) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "当前",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Mint,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Mint.copy(alpha = 0.16f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                device.kind.label + " · " + when {
+                                    online -> "已连接"
+                                    isActive -> "未连接"
+                                    else -> "不在线 · 点右侧切换"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!isActive) {
+                            TextButton(onClick = { vm.quickSwitch(device.mac) }) {
+                                Text("切换", color = Mint)
+                            }
+                        }
+                    }
+                    if (index != devices.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                TextButton(onClick = { onNavigate(DeviceRoutes.PAIR) }) {
+                    Text("管理设备 / 添加新手环", color = StepBlue)
+                }
             }
             Spacer(Modifier.height(12.dp))
         }

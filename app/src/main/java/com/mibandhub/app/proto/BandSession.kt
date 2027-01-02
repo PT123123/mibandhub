@@ -536,6 +536,15 @@ class BandSession(
         }
     }
 
+    /** 快应用卸载（type=20 id=3）；手环 5 不支持。手环静默执行，结果用列表核对。 */
+    fun uninstallXiaoApp(packageName: String) {
+        if (isXiaomi) {
+            xiaomi!!.uninstallXiaoApp(packageName)
+        } else {
+            log("当前设备不支持快应用卸载")
+        }
+    }
+
     /** 8 Pro 日历同步（type=12 subtype=1）。 */
     fun syncXiaoCalendar(): Boolean =
         if (isXiaomi) xiaomi!!.syncCalendarNow() else false

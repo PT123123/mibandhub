@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
             .putExtra(BandService.EXTRA_DEBUG_TARGET, intent.getStringExtra(BandService.EXTRA_DEBUG_TARGET))
             .putExtra(BandService.EXTRA_DEBUG_PATH, intent.getStringExtra(BandService.EXTRA_DEBUG_PATH))
             .putExtra(BandService.EXTRA_DEBUG_NAME, intent.getStringExtra(BandService.EXTRA_DEBUG_NAME))
+            .putExtra(BandService.EXTRA_DEBUG_PKG, intent.getStringExtra(BandService.EXTRA_DEBUG_PKG))
         ContextCompat.startForegroundService(this, fwd)
     }
 

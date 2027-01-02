@@ -1,10 +1,10 @@
 {
   "package": "com.pt123123.gymbuddy",
   "name": "GymBuddy",
-  "versionName": "1.0.2",
-  "versionCode": 3,
+  "versionName": "1.0.3",
+  "versionCode": 4,
   "minPlatformVersion": 1200,
-  "icon": "/common/logo.png",
+  "icon": "/common/icon.png",
   "deviceTypeList": ["watch"],
   "features": [
     { "name": "system.interconnect" },

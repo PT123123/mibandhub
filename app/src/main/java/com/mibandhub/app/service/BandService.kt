@@ -655,6 +655,7 @@ class BandService : Service() {
                     "rpk" -> installRpkForDebug(intent.getStringExtra(EXTRA_DEBUG_PATH))
                     "faces" -> installFacesForDebug(intent.getStringExtra(EXTRA_DEBUG_NAME))
                     "applist" -> session.queryInstalledXiaoApps()
+                    "uninstall" -> uninstallAppForDebug(intent)
                     else -> Log.i(TAG_DEBUG, "未知 target=$target")
                 }
             } catch (e: Exception) {
@@ -702,10 +703,21 @@ class BandService : Service() {
             TAG_DEBUG,
             "开始安装快应用「${app.appName}」（${app.packageName} v${app.versionCode}，${app.sizeBytes} 字节）",
         )
-        // 调试通道固定用 OronBox 同款 versionCode=114514：manifest 里的 1 理论上也行，
-        // 但手环固件对超低版本号的行为没验证过，先排除这个变量。
-        session.installXiaoApp(app.packageName, app.appName, 114514L, app.bytes)
+        // 用 rpk manifest 里的真实 versionCode（和 UI 安装路径一致）：早前这里写死
+        // OronBox 同款 114514，每次 prepare 都宣告同一个版本号，手环桌面把首次
+        // 安装提取的图标一直缓存着不刷新（应用名/版本都更新了、图标纹丝不动）。
+        session.installXiaoApp(app.packageName, app.appName, app.versionCode, app.bytes)
         awaitInstallDone("快应用「${app.appName}」", session.xiaomiAppInstall)
+    }
+
+    /** 调试通道探测卸载：id / payload 字段号走 extras（没有权威参考，实测为准）。 */
+    private fun uninstallAppForDebug(intent: Intent) {
+        val pkg = intent.getStringExtra(EXTRA_DEBUG_PKG)
+        if (pkg.isNullOrBlank()) {
+            Log.i(TAG_DEBUG, "缺 pkg 参数")
+            return
+        }
+        session.uninstallXiaoApp(pkg)
     }
 
     private suspend fun installFacesForDebug(name: String?) {
@@ -769,6 +781,7 @@ class BandService : Service() {
         const val EXTRA_DEBUG_TARGET = "target" // "rpk" | "faces"
         const val EXTRA_DEBUG_PATH = "path" // rpk 的绝对路径（app 可读，如 external files dir）
         const val EXTRA_DEBUG_NAME = "name" // faces 可选：只装名字匹配的那张；缺省装全部
+        const val EXTRA_DEBUG_PKG = "pkg" // uninstall：要卸载的快应用包名
         private const val TAG_DEBUG = "DebugInstall"
         private const val INSTALL_TIMEOUT_MS = 90_000L
         private const val DEBUG_CONNECT_TIMEOUT_MS = 35_000L
