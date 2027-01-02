@@ -14,6 +14,8 @@ data class XiaoBuiltInWatchFace(
     val author: String,
     val source: String,
     val license: String,
+    /** 风格分类（Scenic / Analog / Modern / Fitness / Retro），旧条目没有这个字段。 */
+    val category: String?,
     val sizeBytes: Int,
     /** assets/watchfaces8pro/ 下的 .bin 文件名。 */
     val file: String,
@@ -48,6 +50,7 @@ object XiaoBuiltInWatchFaces {
                 author = o.getString("author"),
                 source = o.getString("source"),
                 license = o.getString("license"),
+                category = o.optString("category").takeIf { it.isNotEmpty() },
                 sizeBytes = o.getInt("sizeBytes"),
                 file = o.getString("file"),
                 preview = o.getString("preview"),

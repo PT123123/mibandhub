@@ -1101,12 +1101,17 @@ fun DevicePairPage(vm: DeviceViewModel, onPair: () -> Unit, onBack: () -> Unit) 
                             style = MaterialTheme.typography.titleMedium,
                             color = if (isActive) Mint else MaterialTheme.colorScheme.onSurface,
                         )
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            KindBadge(device.kind)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                device.mac,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Spacer(Modifier.height(2.dp))
-                        Text(
-                            "${device.kind.label} · ${device.mac}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                         Text(
                             "密钥 ${com.mibandhub.app.data.Pairing.maskAuthKey(device.authKey)}",
                             style = MaterialTheme.typography.labelMedium,
@@ -1117,8 +1122,8 @@ fun DevicePairPage(vm: DeviceViewModel, onPair: () -> Unit, onBack: () -> Unit) 
                         Text("改名", color = StepBlue)
                     }
                     if (!isActive) {
-                        TextButton(onClick = { vm.switchDevice(device.mac) }) {
-                            Text("设为当前", color = Mint)
+                        TextButton(onClick = { vm.quickSwitch(device.mac) }) {
+                            Text("切换并连接", color = kindAccent(device.kind))
                         }
                     }
                     TextButton(onClick = {

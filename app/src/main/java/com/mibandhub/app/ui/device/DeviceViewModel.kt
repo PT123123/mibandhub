@@ -188,6 +188,10 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
 
     private var linking: Job? = null
 
+    /** 正在切换到的设备 MAC（null = 没在切）；界面用它显示「正在切换…」并锁住按钮。 */
+    private val _switchingTo = MutableStateFlow<String?>(null)
+    val switchingTo: StateFlow<String?> = _switchingTo.asStateFlow()
+
     // ------------------------------------------------------------------
     // 对外动作
     // ------------------------------------------------------------------
@@ -196,32 +200,36 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     fun connect() {
         if (linking?.isActive == true) return // 连点两下不叠两个流程
         _error.value = null
-        linking = viewModelScope.launch {
-            val mac = prefs.mac.first()
-            val key = prefs.authKey.first()
-            if (mac.isNullOrBlank() || key.isNullOrBlank()) {
-                _error.value = notPairedError()
-                return@launch
-            }
-            preflight()?.let {
-                _error.value = it
-                return@launch
-            }
-            val ok = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
-                session.connectAndAuthenticate(mac, key)
-            } ?: false
-            if (!ok) {
-                _error.value = linkError()
-                return@launch
-            }
-            // 电量由 connectAndAuthenticate 顺序读一次，结果走 session.battery 上来。
+        linking = viewModelScope.launch { connectInternal() }
+    }
+
+    /** 连接当前设备（读当前配对信息 → 预检 → 带超时的认证连接）。 */
+    private suspend fun connectInternal() {
+        val mac = prefs.mac.first()
+        val key = prefs.authKey.first()
+        if (mac.isNullOrBlank() || key.isNullOrBlank()) {
+            _error.value = notPairedError()
+            return
         }
+        preflight()?.let {
+            _error.value = it
+            return
+        }
+        val ok = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+            session.connectAndAuthenticate(mac, key)
+        } ?: false
+        if (!ok) {
+            _error.value = linkError()
+            return
+        }
+        // 电量由 connectAndAuthenticate 顺序读一次，结果走 session.battery 上来。
     }
 
     /** 点「断开连接」。只由用户明确触发 —— 离开页面不断开（通知栏要如实显示在线状态）。 */
     fun disconnect() {
         linking?.cancel()
         linking = null
+        _switchingTo.value = null
         session.disconnect()
     }
 
@@ -267,32 +275,42 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
         prefs.forgetDevice(target)
     }
 
-    /** 切换当前设备：断开旧连接，之后自动连接 / 通知转发 / 测量都走新设备。 */
+    /** 切换当前设备（只切不连，等自动连接或手动点「连接手环」）。 */
     fun switchDevice(mac: String) {
         viewModelScope.launch {
             if (prefs.mac.first() == mac) return@launch
             disconnect()
             prefs.setActiveDevice(mac)
             _error.value = null
+            _settingsStatus.value = null
         }
     }
 
     /**
-     * 设备页「快速切换」：切到目标设备并立刻连接。
+     * 设备「快速切换」：切到目标设备并立刻连接。
      *
-     * 和 [switchDevice] 的区别：那个只切不连（等自动连接或手动点「连接手环」），
-     * 这里一步到位 —— 点哪个 chip 就断旧连新；连失败会在设备页给出原因。
+     * 一步到位 —— 断旧连新；连接过程有 [switchingTo] 状态给界面显示进度，
+     * 整个流程都在同一个 Job 里，连点别的设备会取消上一轮再重来，不会两条连接打架。
      * 点的是当前设备时不动（避免把好好的连接断掉重连）。
      */
     fun quickSwitch(mac: String) {
+        if (_switchingTo.value == mac) return
         linking?.cancel()
         linking = null
-        viewModelScope.launch {
+        linking = viewModelScope.launch {
+            val target = devices.value.firstOrNull { it.mac == mac } ?: return@launch
             if (prefs.mac.first() == mac) return@launch
-            disconnect()
-            prefs.setActiveDevice(mac)
+            _switchingTo.value = mac
             _error.value = null
-            connect()
+            _settingsStatus.value = null
+            try {
+                // 不能调 disconnect()：它会 cancel 当前这个 Job（也就是切换流程自己）。
+                session.disconnect()
+                prefs.setActiveDevice(target.mac)
+                connectInternal()
+            } finally {
+                _switchingTo.value = null
+            }
         }
     }
 

@@ -116,26 +116,17 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
     // 在配对页存完回到设备页，那页已经是新数据了，不需要手动刷新。
     val deviceVm: DeviceViewModel = viewModel()
 
-    // 当前配对型号：手环 5 和 8 Pro 各有独立的表盘页，路由分开，互不替换。
+    // 当前配对型号：表盘 tab 的路由固定是 "watchface"，进去后按型号渲染手环 5
+    // 或 8 Pro 的表盘页。以前靠把 tab 路由改成 "watchface-xiaomi" 来区分型号，
+    // 切换设备时当前页不会跟着换，还会丢掉底栏高亮 —— 现在统一收在同一个入口。
     val deviceKind by deviceVm.deviceKind.collectAsStateWithLifecycle()
-    val tabs = Tabs.map { tab ->
-        if (tab.route == "watchface" && deviceKind == DeviceKind.MI_BAND_8_PRO) {
-            tab.copy(route = "watchface-xiaomi")
-        } else {
-            tab
-        }
-    }
+    val tabs = Tabs
 
-    // 桌面控件点击：MainActivity 收到 onNewIntent 后更新 externalRoute，
+    // 桌面控件点击 / deep link：MainActivity 收到 onNewIntent 后更新 externalRoute，
     // 这里按底部导航的标准导航参数切过去（pop 到起点不叠历史）。
     LaunchedEffect(externalRoute) {
         if (externalRoute != null) {
-            val route = if (externalRoute == "watchface" && deviceKind == DeviceKind.MI_BAND_8_PRO) {
-                "watchface-xiaomi"
-            } else {
-                externalRoute
-            }
-            nav.navigate(route) {
+            nav.navigate(externalRoute) {
                 popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                 launchSingleTop = true
                 restoreState = true
@@ -210,10 +201,7 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
     ) { inner ->
         NavHost(
             navController = nav,
-            startDestination = when {
-                initialRoute == "watchface" && deviceKind == DeviceKind.MI_BAND_8_PRO -> "watchface-xiaomi"
-                else -> initialRoute ?: "home"
-            },
+            startDestination = initialRoute ?: "home",
             modifier = Modifier.padding(inner),
         ) {
             composable("home") { HomeScreen(homeVm) }
@@ -240,14 +228,21 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
                     onBack = { nav.popBackStack() },
                 )
             }
-            // 小米手环 5 原有表盘页：内置华米 .bin 目录 + 市场，保持独立。
+            // 表盘 tab：按当前设备型号分派到两套完全独立的表盘页。
+            //   - 小米手环 5（华米）：内置 .bin 目录 + 市场
+            //   - 小米手环 8 Pro（Vela）：手环侧表盘列表 / 切换 / 删除 / 安装
+            // 路由只有这一个，设备切换后页面内容自动跟着当前型号走。
             composable("watchface") {
-                WatchFaceScreen(
-                    vm = watchFaceVm,
-                    onOpenMarket = { nav.navigate("market") { launchSingleTop = true } },
-                )
+                if (deviceKind == DeviceKind.MI_BAND_8_PRO) {
+                    XiaomiWatchFaceScreen(deviceVm)
+                } else {
+                    WatchFaceScreen(
+                        vm = watchFaceVm,
+                        onOpenMarket = { nav.navigate("market") { launchSingleTop = true } },
+                    )
+                }
             }
-            // 小米手环 8 Pro 专属表盘页：手环侧表盘列表 / 切换 / 删除 / 安装。
+            // 旧版本 deep link / 桌面快捷方式compatibility：直接落到同一个表盘入口。
             composable("watchface-xiaomi") {
                 XiaomiWatchFaceScreen(deviceVm)
             }
@@ -291,7 +286,13 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
             composable(DeviceRoutes.XIAOMI_HEALTH) { DeviceXiaomiHealthPage(deviceVm) { nav.popBackStack() } }
             composable(DeviceRoutes.XIAOMI_MEDIA) { DeviceXiaomiMediaPage(deviceVm) { nav.popBackStack() } }
             composable(DeviceRoutes.XIAOMI_MENU) { DeviceXiaomiMenuPage(deviceVm) { nav.popBackStack() } }
-            composable(DeviceRoutes.XIAOMI_WIDGET) { DeviceXiaomiWidgetPage(deviceVm) { nav.popBackStack() } }
+            composable(DeviceRoutes.XIAOMI_WIDGET) {
+                DeviceXiaomiWidgetPage(
+                    vm = deviceVm,
+                    onBack = { nav.popBackStack() },
+                    onOpenAppList = { nav.navigate(DeviceRoutes.XIAOMI_MENU) { launchSingleTop = true } },
+                )
+            }
             // 配对表单不是独立 tab，从配对子页面推上来；存完就 pop 回去。
             composable(DeviceRoutes.PAIRING_FORM) {
                 PairingScreen(deviceVm, onDone = { nav.popBackStack() })

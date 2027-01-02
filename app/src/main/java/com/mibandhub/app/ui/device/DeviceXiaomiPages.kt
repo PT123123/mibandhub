@@ -202,10 +202,10 @@ fun XiaomiFeatureGrid(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
             XiaomiTile(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Rounded.Swipe,
-                title = "小组件",
+                title = "手势与卡片",
                 subtitle = widgetGroups.groups.joinToString(" · ") { g ->
                     g.widgets.joinToString("+") { it.label }
-                }.ifEmpty { "连接后读取" },
+                }.ifEmpty { "左右滑 / 下滑卡片" },
                 accent = StepBlue,
                 onClick = { onNavigate(DeviceRoutes.XIAOMI_WIDGET) },
             )
@@ -1984,6 +1984,47 @@ private fun formatQuickAppSize(bytes: Int): String = when {
 // 表盘小组件（WidgetGroup / WidgetV2）
 // ---------------------------------------------------------------------------
 
+/** 手势总览里的一行：方向 + 对应功能 + 是否能在 App 里改。 */
+@Composable
+private fun GestureInfoRow(
+    direction: String,
+    title: String,
+    detail: String,
+    configurable: Boolean,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    direction,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (configurable) StepBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            (if (configurable) StepBlue else MaterialTheme.colorScheme.outline)
+                                .copy(alpha = 0.14f),
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(title, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                detail,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction) { Text(actionLabel, color = StepBlue) }
+        }
+    }
+}
+
 /** 小组件样式名（WidgetStyle：1/2/4 = 1×1、1×2、2×2，8/9/10 = 方形/长条/圆形）。 */
 private fun widgetStyleLabel(style: Int): String = when (style) {
     1 -> "1×1"
@@ -2014,19 +2055,67 @@ private fun widgetSubtitle(w: XiaomiWidget): String = "${widgetStyleLabel(w.styl
  * 不想要就换掉。
  */
 @Composable
-fun DeviceXiaomiWidgetPage(vm: DeviceViewModel, onBack: () -> Unit) {
+fun DeviceXiaomiWidgetPage(
+    vm: DeviceViewModel,
+    onBack: () -> Unit,
+    onOpenAppList: () -> Unit = {},
+) {
     val groupList by vm.xiaoWidgetGroups.collectAsStateWithLifecycle()
     val support by vm.xiaoSupportWidgets.collectAsStateWithLifecycle()
     val supported by vm.xiaoWidgetSupported.collectAsStateWithLifecycle()
     val connected by vm.connected.collectAsStateWithLifecycle()
     val status by vm.settingsStatus.collectAsStateWithLifecycle()
+    val displayItems by vm.xiaoDisplayItems.collectAsStateWithLifecycle()
 
     // 正在换哪个格子：(组下标, 格子下标, 当前小组件)
     var editing by remember { mutableStateOf<Triple<Int, Int, XiaomiWidget>?>(null) }
 
     LaunchedEffect(Unit) { vm.clearSettingsStatus() }
 
-    SubPage("小组件", onBack, status = status, statusAccent = StepBlue) {
+    SubPage("手势与卡片", onBack, status = status, statusAccent = StepBlue) {
+        // ---- 滑动手势总览：哪些方向能在 App 里调、哪些由手环固件决定 ----
+        SectionCard(title = "滑动手势", accent = StepBlue) {
+            GestureInfoRow(
+                direction = "左右滑 / 下滑",
+                title = "卡片",
+                detail = "下面列出的卡片就是左右滑/下滑翻到的页面，格子里可以换功能。",
+                configurable = true,
+            )
+            HorizontalDivider(
+                Modifier.padding(vertical = 8.dp),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
+            GestureInfoRow(
+                direction = "上滑",
+                title = "应用列表",
+                detail = if (displayItems.isEmpty()) "连接后读取手环上的应用列表。"
+                else "当前显示 ${displayItems.count { it.enabled }}/${displayItems.size} 项，可排序 / 启用停用。",
+                configurable = true,
+                actionLabel = "去调整",
+                onAction = onOpenAppList,
+            )
+            HorizontalDivider(
+                Modifier.padding(vertical = 8.dp),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
+            GestureInfoRow(
+                direction = "表盘长按",
+                title = "切换表盘",
+                detail = "在「表盘」页切换当前表盘、安装新表盘或删除自定义表盘。",
+                configurable = false,
+            )
+            HorizontalDivider(
+                Modifier.padding(vertical = 8.dp),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
+            GestureInfoRow(
+                direction = "下拉",
+                title = "控制中心",
+                detail = "快捷开关由手环固件管理，小米 Vela 协议没有开放给第三方改。",
+                configurable = false,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
         if (!connected) {
             NoticeBanner(
                 title = "手环未连接",
@@ -2047,11 +2136,11 @@ fun DeviceXiaomiWidgetPage(vm: DeviceViewModel, onBack: () -> Unit) {
 
         groupList.groups.forEachIndexed { groupIndex, group ->
             SectionCard(
-                title = "卡片 ${group.sequency.coerceAtLeast(groupIndex + 1)}",
+                title = "第 ${group.sequency.coerceAtLeast(groupIndex + 1)} 张卡片 · 左右滑 / 下滑",
                 accent = StepBlue,
             ) {
                 Text(
-                    "表盘上滑到这一张卡片时看到的格子（模板 ${group.style}）。",
+                    "表盘左右滑或下滑翻到这一张卡片时看到的格子（模板 ${group.style}）。",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

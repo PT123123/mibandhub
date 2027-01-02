@@ -1,6 +1,7 @@
 package com.mibandhub.app.ui.device
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,9 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mibandhub.app.ble.ConnectionState
+import com.mibandhub.app.data.DeviceKind
 import com.mibandhub.app.data.Pairing
 import com.mibandhub.app.ui.components.KeyValueRow
 import com.mibandhub.app.ui.components.NavRow
@@ -98,6 +102,7 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
     val remindFullyCharged by vm.remindFullyCharged.collectAsStateWithLifecycle()
     val deviceKind by vm.deviceKind.collectAsStateWithLifecycle()
     val devices by vm.devices.collectAsStateWithLifecycle()
+    val switchingTo by vm.switchingTo.collectAsStateWithLifecycle()
 
     val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -151,7 +156,7 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
                 .padding(20.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BandGlyph()
+                BandGlyph(deviceKind)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -167,6 +172,10 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (paired) {
+                            Spacer(Modifier.width(8.dp))
+                            KindBadge(deviceKind)
+                        }
                     }
                 }
             }
@@ -176,6 +185,11 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
             Spacer(Modifier.height(6.dp))
 
             KeyValueRow("MAC 地址", mac ?: "未配置")
+            KeyValueRow(
+                "协议",
+                if (deviceKind.isHuami) "华米 BLE · 手环 5" else "小米 Vela · 手环 8 Pro",
+                valueColor = kindAccent(deviceKind),
+            )
             KeyValueRow(
                 "配对密钥",
                 Pairing.maskAuthKey(authKey),
@@ -247,67 +261,90 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
 
         Spacer(Modifier.height(12.dp))
 
-        // ---- 我的手环：配对了几台就列几台，在线状态一眼可见 ----
-        // 同一时间只有一条连接，所以「在线」只可能是当前那台；其余显示不在线，
-        // 点「切换」就断旧连新（不在旁边的不消失——下次带上手环也能随时切）。
+        // ---- 我的手环：一台一张卡，点整张卡就切换并自动连接 ----
+        // 同一时间只有一条连接，所以「在线」只可能是当前那台；切换中会锁住别的卡，
+        // 目标卡上转圈显示进度（连上了/失败都会自动结束）。
         if (devices.isNotEmpty()) {
             SectionCard(
-                title = if (devices.size >= 2) "快速切换" else "我的手环",
+                title = if (devices.size >= 2) "我的手环 · 点按切换" else "我的手环",
                 accent = StepBlue,
             ) {
                 devices.forEachIndexed { index, device ->
                     val isActive = device.mac == mac
                     val online = isActive && connected
-                    Row(
+                    val switching = switchingTo == device.mac
+                    val accent = kindAccent(device.kind)
+                    Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        StatusDot(online)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    device.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isActive) Mint else MaterialTheme.colorScheme.onSurface,
-                                )
-                                if (isActive) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "当前",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Mint,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Mint.copy(alpha = 0.16f))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                device.kind.label + " · " + when {
-                                    online -> "已连接"
-                                    isActive -> "未连接"
-                                    else -> "不在线 · 点右侧切换"
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                when {
+                                    switching -> accent.copy(alpha = 0.16f)
+                                    isActive -> accent.copy(alpha = 0.08f)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f)
                                 },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                        if (!isActive) {
-                            TextButton(onClick = { vm.quickSwitch(device.mac) }) {
-                                Text("切换", color = Mint)
+                            .clickable(
+                                enabled = !isActive && switchingTo == null,
+                                onClick = { vm.quickSwitch(device.mac) },
+                            )
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StatusDot(online)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        device.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isActive) accent else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    KindBadge(device.kind)
+                                    if (isActive) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "当前",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = accent,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(accent.copy(alpha = 0.16f))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    when {
+                                        switching -> "正在切换并连接…"
+                                        online -> "已连接"
+                                        isActive -> "未连接 · 点「连接手环」重连"
+                                        else -> "点这张卡切换并自动连接"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (switching) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = accent,
+                                )
+                            } else if (!isActive) {
+                                Text("切换", style = MaterialTheme.typography.labelMedium, color = accent)
                             }
                         }
                     }
                     if (index != devices.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
                 TextButton(onClick = { onNavigate(DeviceRoutes.PAIR) }) {
                     Text("管理设备 / 添加新手环", color = StepBlue)
                 }
@@ -317,16 +354,17 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
 
         if (deviceKind.isHuami) {
             Text(
-                "下面每一项都要点进去才改得到 —— 目录上只显示当前状态。",
+                "当前型号：${deviceKind.label}（华米协议）—— 手环设置、菜单顺序与快捷方式都是手环 5 专属；" +
+                    "下面每一项要点进去才改得到。",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = kindAccent(deviceKind),
             )
         } else {
             Text(
-                "当前型号：${deviceKind.label} —— 下面的「8 Pro 专属」提供闹钟、查找手环、" +
-                    "媒体控制、8 Pro 设置、应用列表与表盘；手环 5 的华米设置不适用。",
+                "当前型号：${deviceKind.label}（小米 Vela 协议）—— 下面的「8 Pro 专属」提供闹钟、查找手环、" +
+                    "媒体控制、8 Pro 设置、应用列表、滑动卡片与表盘；手环 5 的华米设置不适用。",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = kindAccent(deviceKind),
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -457,14 +495,37 @@ internal fun linkLabel(state: ConnectionState): String = when (state) {
     ConnectionState.Disconnected -> "未连接"
 }
 
-/** 一个简单的手环图标（纯 Compose 画，不引图标资源）。 */
+/** 两种型号的界面主色：手环 5 薄荷绿，8 Pro 天蓝（各页面的徽标、当前设备高亮共用）。 */
+internal fun kindAccent(kind: DeviceKind): Color = when (kind) {
+    DeviceKind.MI_BAND_5 -> Mint
+    DeviceKind.MI_BAND_8_PRO -> StepBlue
+}
+
+/** 型号小徽标：贴在设备卡 / 设备列表 / 切换卡片上，一眼分清两台手环。 */
 @Composable
-private fun BandGlyph() {
+internal fun KindBadge(kind: DeviceKind, modifier: Modifier = Modifier) {
+    val accent = kindAccent(kind)
+    Text(
+        kind.label,
+        style = MaterialTheme.typography.labelSmall,
+        color = accent,
+        maxLines = 1,
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(accent.copy(alpha = 0.16f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+/** 一个简单的手环图标（纯 Compose 画，不引图标资源），颜色跟着型号走。 */
+@Composable
+private fun BandGlyph(kind: DeviceKind) {
+    val accent = kindAccent(kind)
     Box(
         Modifier
             .size(44.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+            .background(accent.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -478,7 +539,7 @@ private fun BandGlyph() {
                     .align(Alignment.Center)
                     .size(width = 8.dp, height = 12.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(accent),
             )
         }
     }

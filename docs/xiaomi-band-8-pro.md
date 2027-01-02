@@ -135,6 +135,20 @@
     `subtype=14` `notificationReplyStatus` 0/1）：手环选快捷回复后，手机给来电号码发短信
     （`SmsManager`，需 `SEND_SMS` 运行时权限）并拒接当前来电；8 Pro 设置页「快捷回复短语」
     卡片提供短信权限授予入口，缺权限时回 ACK 失败。
+  - **端内多设备切换（2027-01-02）**：设备页每台手环一张卡，点整张卡 `quickSwitch`：
+    断旧连新在同一个 Job 里完成（`switchingTo` 状态驱动转圈、锁住其它卡），失败回到设备页
+    给出原因。表盘 tab 路由统一为 `watchface`，按当前型号渲染华米表盘页或 8 Pro 表盘页
+    （以前靠 tab 路由改名区分型号，切换后当前页不跟着换、底栏高亮也丢）。设备卡 / 列表 /
+    配对表单统一带型号徽标和型号主色（手环 5 薄荷绿、8 Pro 天蓝），并按型号显示专属入口。
+  - **内置表盘扩到 105 张（2027-01-02）**：在原有 6 张基础上加入
+    [hassan-xsf/watchfaces](https://github.com/hassan-xsf/watchfaces)（MIT）的 99 张
+    Band 8 Pro 表盘（`band8pro` 发行包 v1.0.0 原样拷贝，预览图来自同仓库 `faces/<id>/preview.png`）。
+    清单新增可选 `category` 字段，8 Pro 表盘页改为三列网格 + 分类筛选
+    （全部/风景/指针/现代/运动/复古/游戏/工具），点表盘出详情弹窗（大图、作者、授权、
+    简介、来源）再安装。
+  - **手势与卡片页（2027-01-02）**：8 Pro 设备页磁贴改名「手势与卡片」，页面顶部
+    按方向列出手势总览：左右滑/下滑 = 卡片（下面每张卡片按模板列格子，可换同尺寸小组件）、
+    上滑 = 应用列表（带入口跳转）、表盘长按 = 切表盘、下拉 = 控制中心（固件管理，协议未开放）。
   - **表盘小组件（卡片）**（`type=2`：`GET_WIDGET_GROUP_LIST=51` /
     `SET_WIDGET_GROUP_LIST=52`、`GET_SUPPORT_WIDGET_LIST=53`；`System.widget_group_list=28`
     `= WidgetGroup.List{groups=1, full=2, config=3}`、`System.widget_v2_list=29`）：

@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Button
@@ -60,6 +62,7 @@ import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInfo
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfacePreviewStore
 import com.mibandhub.app.ui.components.ConfirmHost
+import com.mibandhub.app.ui.components.FilterChipRow
 import com.mibandhub.app.ui.components.KeyValueRow
 import com.mibandhub.app.ui.components.NoticeBanner
 import com.mibandhub.app.ui.components.SectionCard
@@ -271,24 +274,128 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
         Spacer(Modifier.height(12.dp))
 
         // ---- 内置表盘（随 APK 打包，与手环 5 的内置表盘完全独立）----
-        SectionCard(title = "内置表盘", accent = StepBlue) {
+        val categories = remember(builtInFaces) {
+            builtInFaces.mapNotNull { it.category }.distinct()
+        }
+        var selectedCategory by remember(builtInFaces) { mutableStateOf<String?>(null) }
+        var detailFace by remember { mutableStateOf<XiaoBuiltInWatchFace?>(null) }
+        SectionCard(
+            title = "内置表盘 · ${builtInFaces.size} 张",
+            accent = StepBlue,
+        ) {
             Text(
                 "随应用打包的小米手环 8 Pro 表盘（5A A5 容器，与手环 5 的华米表盘不通用）。" +
-                    "点「安装」直接走上传流程；来源与授权见各行小字。",
+                    "点预览看来源与授权，再点「安装到手环」走上传流程。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(10.dp))
-            builtInFaces.forEachIndexed { index, face ->
-                BuiltInFaceRow(
-                    face = face,
-                    enabled = connected && !busy,
-                    onInstall = { vm.installBuiltInXiaoWatchface(face) },
+            if (categories.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                FilterChipRow(
+                    options = listOf("全部") + categories.map { builtInCategoryLabel(it) },
+                    selectedIndex = selectedCategory?.let { categories.indexOf(it) + 1 } ?: 0,
+                    accent = StepBlue,
+                    onSelect = { index ->
+                        selectedCategory = if (index == 0) null else categories[index - 1]
+                    },
                 )
-                if (index != builtInFaces.lastIndex) {
-                    Spacer(Modifier.height(10.dp))
-                }
             }
+            Spacer(Modifier.height(10.dp))
+            val shownFaces = builtInFaces.filter {
+                selectedCategory == null || it.category == selectedCategory
+            }
+            Text(
+                "共 ${shownFaces.size} 张",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            shownFaces.chunked(3).forEach { rowFaces ->
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowFaces.forEach { face ->
+                        BuiltInFaceTile(
+                            modifier = Modifier.weight(1f),
+                            face = face,
+                            onClick = { detailFace = face },
+                        )
+                    }
+                    repeat(3 - rowFaces.size) { Spacer(Modifier.weight(1f)) }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+
+        // ---- 表盘详情弹窗：大图 + 来源/授权 + 安装 ----
+        detailFace?.let { face ->
+            AlertDialog(
+                onDismissRequest = { detailFace = null },
+                title = { Text(face.name) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        FacePreview(
+                            face = face,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(0.7f)
+                                .clip(RoundedCornerShape(16.dp)),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            listOfNotNull(
+                                face.author,
+                                face.category?.let { builtInCategoryLabel(it) },
+                                formatXiaoSize(face.sizeBytes),
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (face.license.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "授权：${face.license}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        face.note?.let { note ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                note,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            face.source,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            vm.installBuiltInXiaoWatchface(face)
+                            detailFace = null
+                        },
+                        enabled = connected && !busy,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Mint,
+                            contentColor = MaterialTheme.colorScheme.background,
+                        ),
+                    ) {
+                        Text("安装到手环")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { detailFace = null }) { Text("关闭") }
+                },
+            )
         }
 
         Spacer(Modifier.height(12.dp))
@@ -473,10 +580,9 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
 }
 
 @Composable
-private fun BuiltInFaceRow(
+private fun FacePreview(
     face: XiaoBuiltInWatchFace,
-    enabled: Boolean,
-    onInstall: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var preview by remember(face.file) { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -485,91 +591,67 @@ private fun BuiltInFaceRow(
             XiaoBuiltInWatchFaces.readPreview(context, face)
         }
     }
-
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-            .border(
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                RoundedCornerShape(16.dp),
-            )
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Box(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(StepBlue.copy(alpha = 0.26f), MaterialTheme.colorScheme.surface),
+                ),
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(width = 60.dp, height = 76.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(StepBlue.copy(alpha = 0.28f), MaterialTheme.colorScheme.surface),
-                    ),
-                )
-                .border(
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                    RoundedCornerShape(12.dp),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            val bitmap = preview
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "内置表盘预览：${face.name}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text(
-                    face.name.take(6),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                face.name,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        val bitmap = preview
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "内置表盘预览：${face.name}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)),
             )
-            Spacer(Modifier.height(3.dp))
+        } else {
             Text(
-                "${formatXiaoSize(face.sizeBytes)} · ${face.author}",
-                style = MaterialTheme.typography.labelMedium,
+                face.name.take(4),
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
             )
-            if (face.license != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    face.license,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Button(
-                onClick = onInstall,
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Mint,
-                    contentColor = MaterialTheme.colorScheme.background,
-                ),
-            ) {
-                Icon(Icons.Rounded.Wallpaper, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("安装到手环")
-            }
         }
+    }
+}
+
+@Composable
+private fun BuiltInFaceTile(
+    face: XiaoBuiltInWatchFace,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+    ) {
+        FacePreview(
+            face = face,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.7f),
+        )
+        Spacer(Modifier.height(5.dp))
+        Text(
+            face.name,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            face.category?.let { builtInCategoryLabel(it) } ?: "内置",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
@@ -791,4 +873,14 @@ private fun formatXiaoSize(bytes: Int): String = when {
     bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / 1024f / 1024f)
     bytes >= 1024 -> "%.1f KB".format(bytes / 1024f)
     else -> "$bytes B"
+}
+
+/** 内置表盘风格分类的中文名（manifest 里是英文，界面显示中文）。 */
+private fun builtInCategoryLabel(raw: String): String = when (raw) {
+    "Scenic" -> "风景"
+    "Analog" -> "指针"
+    "Modern" -> "现代"
+    "Fitness" -> "运动"
+    "Retro" -> "复古"
+    else -> raw
 }

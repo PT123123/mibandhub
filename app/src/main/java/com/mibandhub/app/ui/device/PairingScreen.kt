@@ -180,15 +180,18 @@ fun PairingScreen(vm: DeviceViewModel, onDone: () -> Unit) {
                     )
                 }
             }
-            if (kind == DeviceKind.MI_BAND_8_PRO) {
-                Spacer(Modifier.height(6.dp))
-                Text(
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (kind == DeviceKind.MI_BAND_8_PRO) {
                     "小米手环 8 Pro 走蓝牙串口（SPP）+ 小米 Vela 协议，AuthKey 用小米账号取：" +
-                        "`python xiaomi_authkey.py -e 你的账号`（手机端日志里一般没有它的密钥）。",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+                        "`python xiaomi_authkey.py -e 你的账号`（手机端日志里一般没有它的密钥）。"
+                } else {
+                    "小米手环 5 走华米 BLE（FEE0/FEE1）协议，AuthKey 可从「小米运动健康」日志或 " +
+                        "`just fetch` 读取。"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = kindAccent(kind),
+            )
 
             Spacer(Modifier.height(10.dp))
 
