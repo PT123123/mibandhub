@@ -15,6 +15,9 @@ import com.mibandhub.app.proto.xiaomi.XiaomiAlarm
 import com.mibandhub.app.proto.xiaomi.XiaomiDndState
 import com.mibandhub.app.proto.xiaomi.XiaomiDisplayItem
 import com.mibandhub.app.proto.xiaomi.XiaomiReminder
+import com.mibandhub.app.proto.xiaomi.XiaomiWidget
+import com.mibandhub.app.proto.xiaomi.XiaomiWidgetGroup
+import com.mibandhub.app.proto.xiaomi.XiaomiWidgetGroupList
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -293,6 +296,10 @@ class BandPrefs(private val context: Context) {
         val XIAO_DND_MODE = intPreferencesKey("xiao_dnd_mode")
         val XIAO_DND_START = intPreferencesKey("xiao_dnd_start")
         val XIAO_DND_END = intPreferencesKey("xiao_dnd_end")
+        /** 8 Pro 表盘小组件组（JSON：groups + full + config）。 */
+        val XIAO_WIDGET_GROUPS = stringPreferencesKey("xiao_widget_groups")
+        /** 8 Pro 手环支持的小组件清单（JSON 数组）。 */
+        val XIAO_SUPPORT_WIDGETS = stringPreferencesKey("xiao_support_widgets")
     }
 
     // ---- 多设备配对 ----
@@ -1494,6 +1501,12 @@ class BandPrefs(private val context: Context) {
     /** 应用列表布局：1 列表 / 2 宫格 / 4 图文宫格。 */
     val xiaoAppLayout: Flow<Int> =
         context.bandDataStore.data.map { it[Keys.XIAO_APP_LAYOUT] ?: 1 }
+    /** 8 Pro 表盘小组件组（手环上的几张卡片；没读到之前为空）。 */
+    val xiaoWidgetGroups: Flow<XiaomiWidgetGroupList> =
+        context.bandDataStore.data.map { decodeXiaoWidgetGroups(it[Keys.XIAO_WIDGET_GROUPS]) }
+    /** 手环支持的小组件清单（以手环 GET 53 的应答为准）。 */
+    val xiaoSupportWidgets: Flow<List<XiaomiWidget>> =
+        context.bandDataStore.data.map { decodeXiaoWidgetList(it[Keys.XIAO_SUPPORT_WIDGETS]) }
     val xiaoWristMode: Flow<Int> =
         context.bandDataStore.data.map { it[Keys.XIAO_WRIST_MODE] ?: 0 }
     val xiaoWristStart: Flow<Int> =
@@ -1609,6 +1622,14 @@ class BandPrefs(private val context: Context) {
 
     suspend fun setXiaoDisplayItems(items: List<XiaomiDisplayItem>) {
         context.bandDataStore.edit { it[Keys.XIAO_DISPLAY_ITEMS] = encodeXiaoDisplayItems(items) }
+    }
+
+    suspend fun setXiaoWidgetGroups(list: XiaomiWidgetGroupList) {
+        context.bandDataStore.edit { it[Keys.XIAO_WIDGET_GROUPS] = encodeXiaoWidgetGroups(list) }
+    }
+
+    suspend fun setXiaoSupportWidgets(list: List<XiaomiWidget>) {
+        context.bandDataStore.edit { it[Keys.XIAO_SUPPORT_WIDGETS] = encodeXiaoWidgetList(list) }
     }
 
     suspend fun setXiaoCalendarSync(enabled: Boolean) {
@@ -1856,6 +1877,85 @@ class BandPrefs(private val context: Context) {
                 )
             }
         }.getOrDefault(emptyList())
+    }
+
+    private fun encodeXiaoWidget(w: XiaomiWidget): JSONObject = JSONObject()
+        .put("style", w.style)
+        .put("func", w.function)
+        .put("sub", w.subType)
+        .put("name", w.name)
+        .put("sport", w.sportType)
+        .put("appId", w.appId)
+        .put("appName", w.appName)
+        .put("phone", w.phoneType)
+
+    private fun decodeXiaoWidget(o: JSONObject): XiaomiWidget = XiaomiWidget(
+        style = o.optInt("style"),
+        function = o.optInt("func"),
+        subType = o.optInt("sub"),
+        name = o.optString("name"),
+        sportType = o.optInt("sport"),
+        appId = o.optString("appId"),
+        appName = o.optString("appName"),
+        phoneType = o.optInt("phone"),
+    )
+
+    private fun encodeXiaoWidgetList(list: List<XiaomiWidget>): String {
+        val arr = JSONArray()
+        list.forEach { arr.put(encodeXiaoWidget(it)) }
+        return arr.toString()
+    }
+
+    private fun decodeXiaoWidgetList(raw: String?): List<XiaomiWidget> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { decodeXiaoWidget(it) }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeXiaoWidgetGroups(list: XiaomiWidgetGroupList): String {
+        val groups = JSONArray()
+        list.groups.forEach { g ->
+            val widgets = JSONArray()
+            g.widgets.forEach { widgets.put(encodeXiaoWidget(it)) }
+            groups.put(JSONObject().put("seq", g.sequency).put("style", g.style).put("widgets", widgets))
+        }
+        return JSONObject()
+            .put("groups", groups)
+            .put("full", list.full)
+            .put("min", list.minGroupNumber)
+            .put("max", list.maxGroupNumber)
+            .put("styles", list.supportGroupStyles)
+            .toString()
+    }
+
+    private fun decodeXiaoWidgetGroups(raw: String?): XiaomiWidgetGroupList {
+        if (raw.isNullOrBlank()) return XiaomiWidgetGroupList()
+        return runCatching {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("groups") ?: JSONArray()
+            val groups = (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val ws = o.optJSONArray("widgets") ?: JSONArray()
+                XiaomiWidgetGroup(
+                    sequency = o.optInt("seq"),
+                    style = o.optInt("style"),
+                    widgets = (0 until ws.length()).mapNotNull { j ->
+                        ws.optJSONObject(j)?.let { decodeXiaoWidget(it) }
+                    },
+                )
+            }
+            XiaomiWidgetGroupList(
+                groups = groups,
+                full = root.optBoolean("full"),
+                minGroupNumber = root.optInt("min"),
+                maxGroupNumber = root.optInt("max"),
+                supportGroupStyles = root.optInt("styles"),
+            )
+        }.getOrDefault(XiaomiWidgetGroupList())
     }
 
     private fun clampMinuteOfDay(minute: Int): Int = ((minute % 1440) + 1440) % 1440

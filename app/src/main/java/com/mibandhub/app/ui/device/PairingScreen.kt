@@ -78,6 +78,9 @@ import kotlinx.coroutines.launch
  *   2. **按字段说清哪里不对**，而不是笼统报「格式错误」；
  *   3. **密钥默认盖住**，但留了「显示」——用户得有机会核对粘贴对没对。
  */
+/** 各型号的默认名 —— 名称等于其中之一就视为「没起过名」，换型号时跟着改。 */
+private val kindDefaultNames = DeviceKind.entries.map { it.defaultName }
+
 @Composable
 fun PairingScreen(vm: DeviceViewModel, onDone: () -> Unit) {
     val seed by vm.pairingSeed.collectAsStateWithLifecycle()
@@ -167,7 +170,12 @@ fun PairingScreen(vm: DeviceViewModel, onDone: () -> Unit) {
                 DeviceKind.entries.forEach { option ->
                     FilterChip(
                         selected = kind == option,
-                        onClick = { kind = option },
+                        onClick = {
+                            // 名称还是空的、或还是某个型号的默认名（如旧记录叫「小米手环5」）→ 跟着新型号改，
+                            // 免得 8 Pro 的配对记录一直顶着「小米手环5」这个名字
+                            if (nameText.isBlank() || nameText in kindDefaultNames) nameText = option.defaultName
+                            kind = option
+                        },
                         label = { Text(option.label) },
                     )
                 }
@@ -441,7 +449,8 @@ fun PairingScreen(vm: DeviceViewModel, onDone: () -> Unit) {
                             TextButton(
                                 onClick = {
                                     macText = address
-                                    if (nameText.isBlank()) nameText = deviceName
+                                    // 空名或旧型号默认名 → 用系统蓝牙里的设备名（如「Xiaomi Smart Band 8 Pro …」）
+                                    if (nameText.isBlank() || nameText in kindDefaultNames) nameText = deviceName
                                     // 按名字猜型号：Band 8 Pro 走小米 Vela，其余按手环 5
                                     if (deviceName.contains("8 Pro", ignoreCase = true) ||
                                         deviceName.contains("Smart Band 8", ignoreCase = true)

@@ -26,6 +26,11 @@ import com.mibandhub.app.data.DeviceKind
 import com.mibandhub.app.util.formatHours
 import com.mibandhub.app.data.BandPrefs
 import com.mibandhub.app.data.SleepNightRecord
+import com.mibandhub.app.data.XiaoBuiltInWatchFaces
+import com.mibandhub.app.proto.xiaomi.XiaomiQuickAppFile
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceFile
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallState
 import com.mibandhub.app.link.LinkRole
 import com.mibandhub.app.proto.BandSettings
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
@@ -162,6 +168,10 @@ class BandService : Service() {
         // 这里只需要停掉声音，不碰常驻通知和连接。
         if (intent?.action == ACTION_STOP_FIND_PHONE) {
             findPhoneAlert.stop()
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_DEBUG_INSTALL) {
+            handleDebugInstall(intent)
             return START_STICKY
         }
         // APP_OPEN 是「服务已在跑、通知别动」的轻量触发（Activity onResume 发来）：
@@ -623,9 +633,145 @@ class BandService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    // ------------------------------------------------------------------
+    // adb 调试安装通道实现
+    // ------------------------------------------------------------------
+
+    /**
+     * adb 发 [ACTION_DEBUG_INSTALL] 触发：连接手环（如未连）后装一个 rpk
+     * （target=rpk，path 指向 app 可读的文件）或内置表盘（target=faces，
+     * name 可选）。所有进展写 Logcat（tag DebugInstall），不打扰任何界面。
+     */
+    private fun handleDebugInstall(intent: Intent) {
+        val target = intent.getStringExtra(EXTRA_DEBUG_TARGET)
+        if (target.isNullOrBlank()) {
+            Log.i(TAG_DEBUG, "缺 target 参数（rpk | faces）")
+            return
+        }
+        scope.launch {
+            try {
+                if (!ensureConnectedForDebug()) return@launch
+                when (target) {
+                    "rpk" -> installRpkForDebug(intent.getStringExtra(EXTRA_DEBUG_PATH))
+                    "faces" -> installFacesForDebug(intent.getStringExtra(EXTRA_DEBUG_NAME))
+                    "applist" -> session.queryInstalledXiaoApps()
+                    else -> Log.i(TAG_DEBUG, "未知 target=$target")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG_DEBUG, "调试安装异常", e)
+            }
+        }
+    }
+
+    private suspend fun ensureConnectedForDebug(): Boolean {
+        if (session.connectionState.value == ConnectionState.Authenticated) {
+            Log.i(TAG_DEBUG, "手环已连接")
+            return true
+        }
+        if (prefs.linkRole.first() == LinkRole.SLAVE) {
+            Log.i(TAG_DEBUG, "从机模式不连手环，装不了")
+            return false
+        }
+        val mac = prefs.mac.first()
+        val key = prefs.authKey.first()
+        if (mac.isNullOrBlank() || key.isNullOrBlank()) {
+            Log.i(TAG_DEBUG, "没有配对信息，连不了")
+            return false
+        }
+        Log.i(TAG_DEBUG, "连接手环 $mac ...")
+        val ok = withTimeoutOrNull(DEBUG_CONNECT_TIMEOUT_MS) {
+            session.connectAndAuthenticate(mac, key)
+        } ?: false
+        Log.i(TAG_DEBUG, if (ok) "手环已连接" else "连接失败")
+        return ok
+    }
+
+    private suspend fun installRpkForDebug(path: String?) {
+        if (path.isNullOrBlank()) {
+            Log.i(TAG_DEBUG, "缺 path 参数")
+            return
+        }
+        val bytes = runCatching { java.io.File(path).readBytes() }
+            .getOrElse { Log.i(TAG_DEBUG, "读文件失败：$it"); return }
+        val app = XiaomiQuickAppFile.parse(bytes).getOrNull()
+        if (app == null) {
+            Log.i(TAG_DEBUG, "rpk 解析失败（不是小米快应用包）")
+            return
+        }
+        Log.i(
+            TAG_DEBUG,
+            "开始安装快应用「${app.appName}」（${app.packageName} v${app.versionCode}，${app.sizeBytes} 字节）",
+        )
+        // 调试通道固定用 OronBox 同款 versionCode=114514：manifest 里的 1 理论上也行，
+        // 但手环固件对超低版本号的行为没验证过，先排除这个变量。
+        session.installXiaoApp(app.packageName, app.appName, 114514L, app.bytes)
+        awaitInstallDone("快应用「${app.appName}」", session.xiaomiAppInstall)
+    }
+
+    private suspend fun installFacesForDebug(name: String?) {
+        val all = XiaoBuiltInWatchFaces.load(this)
+        if (all.isEmpty()) {
+            Log.i(TAG_DEBUG, "没有内置表盘")
+            return
+        }
+        // adb shell 会把引号原样传进来，匹配时剥掉
+        val wanted = name?.trim('\'', '"', ' ')
+        val targets = if (wanted.isNullOrBlank()) all else all.filter { it.name == wanted }
+        if (targets.isEmpty()) {
+            Log.i(TAG_DEBUG, "找不到名为「$name」的内置表盘，现有：${all.joinToString { it.name }}")
+            return
+        }
+        for (face in targets) {
+            // 手环装完一张要消化几秒（立刻连发第二张会回 BUSY），失败也重试几次
+            for (attempt in 1..3) {
+                if (attempt > 1) delay(6_000)
+                val payload = XiaoBuiltInWatchFaces.readPayload(this, face)
+                val file = XiaomiWatchfaceFile.parse(payload, includePreview = false).getOrNull()
+                if (file == null) {
+                    Log.i(TAG_DEBUG, "表盘「${face.name}」解析失败（不是 5A A5 容器）")
+                    break
+                }
+                Log.i(TAG_DEBUG, "开始安装表盘「${face.name}」（${payload.size} 字节，第 $attempt 次尝试）")
+                session.installXiaoWatchface(file)
+                val done = awaitInstallDone("表盘「${face.name}」", session.xiaomiWatchfaceInstall)
+                if (done) {
+                    delay(3_000) // 给手环留消化时间
+                    break
+                }
+            }
+        }
+        Log.i(TAG_DEBUG, "表盘安装流程结束")
+    }
+
+    /** 等一条安装状态流落到 DONE/FAILED（或超时），结果写日志。返回是否成功。 */
+    private suspend fun awaitInstallDone(label: String, flow: StateFlow<XiaomiWatchfaceInstallState>): Boolean {
+        val start = flow.value
+        val result = withTimeoutOrNull(INSTALL_TIMEOUT_MS) {
+            flow.first { it !== start && (it.phase == XiaomiWatchfaceInstallPhase.DONE || it.phase == XiaomiWatchfaceInstallPhase.FAILED) }
+        }
+        if (result == null) {
+            Log.i(TAG_DEBUG, "$label 超时（${INSTALL_TIMEOUT_MS / 1000} 秒无结果）")
+            return false
+        }
+        Log.i(TAG_DEBUG, "$label -> ${result.phase} ${result.message}")
+        return result.phase == XiaomiWatchfaceInstallPhase.DONE
+    }
+
     companion object {
         private const val TAG = "BandService"
         private const val BAND_APP_NAME = "手环管家"
+
+        // ------------------------------------------------------------------
+        // adb 调试安装通道：免 UI，装快应用（rpk）和内置表盘全走日志汇报
+        // ------------------------------------------------------------------
+
+        const val ACTION_DEBUG_INSTALL = "com.mibandhub.app.action.DEBUG_INSTALL"
+        const val EXTRA_DEBUG_TARGET = "target" // "rpk" | "faces"
+        const val EXTRA_DEBUG_PATH = "path" // rpk 的绝对路径（app 可读，如 external files dir）
+        const val EXTRA_DEBUG_NAME = "name" // faces 可选：只装名字匹配的那张；缺省装全部
+        private const val TAG_DEBUG = "DebugInstall"
+        private const val INSTALL_TIMEOUT_MS = 90_000L
+        private const val DEBUG_CONNECT_TIMEOUT_MS = 35_000L
         const val ACTION_STOP = "com.mibandhub.app.action.STOP_KEEP_ALIVE"
 
         /** 通知栏「已找到，停止响铃」（见 [FindPhoneAlert]）。 */

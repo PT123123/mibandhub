@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mibandhub.app.data.XiaoBuiltInWatchFace
+import com.mibandhub.app.data.XiaoBuiltInWatchFaces
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInfo
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfacePreviewStore
@@ -79,12 +82,23 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
     val fileError by vm.watchfaceFileError.collectAsStateWithLifecycle()
     val installState by vm.xiaoWatchfaceInstall.collectAsStateWithLifecycle()
     val previewRevision by vm.xiaoWatchfacePreviewRevision.collectAsStateWithLifecycle()
+    val builtInFaces by vm.xiaoBuiltInFaces.collectAsStateWithLifecycle()
     val confirm = rememberConfirm()
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri -> uri?.let(vm::pickXiaoWatchfaceFile) },
     )
+
+    // 给某个表盘手动选预览图：先记下是哪个表盘，选完图回来再保存
+    var previewTarget by remember { mutableStateOf<String?>(null) }
+    val previewPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        val target = previewTarget
+        if (uri != null && target != null) vm.setXiaoWatchfacePreview(target, uri)
+        previewTarget = null
+    }
 
     LaunchedEffect(Unit) {
         vm.clearSettingsStatus()
@@ -160,7 +174,8 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "手环列表不返回预览图；选过或安装过的表盘会显示缓存的内嵌预览，内置表盘显示占位图。",
+                    "手环不提供内置表盘的预览图（小米云表盘接口要账号）；选过/安装过的 .bin 会自带预览，" +
+                        "内置表盘可以点「设预览图」从相册选一张图当缩略图。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -171,6 +186,10 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
                         enabled = connected && !busy,
                         previewRevision = previewRevision,
                         onSelect = { vm.setXiaoWatchface(info) },
+                        onSetPreview = {
+                            previewTarget = info.id
+                            previewPicker.launch("image/*")
+                        },
                         onDelete = {
                             confirm.ask(
                                 title = "删除表盘「${info.name}」？",
@@ -183,6 +202,29 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
                     if (index != watchfaces.lastIndex) {
                         Spacer(Modifier.height(10.dp))
                     }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ---- 内置表盘（随 APK 打包，与手环 5 的内置表盘完全独立）----
+        SectionCard(title = "内置表盘", accent = StepBlue) {
+            Text(
+                "随应用打包的小米手环 8 Pro 表盘（5A A5 容器，与手环 5 的华米表盘不通用）。" +
+                    "点「安装」直接走上传流程；来源与授权见各行小字。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            builtInFaces.forEachIndexed { index, face ->
+                BuiltInFaceRow(
+                    face = face,
+                    enabled = connected && !busy,
+                    onInstall = { vm.installBuiltInXiaoWatchface(face) },
+                )
+                if (index != builtInFaces.lastIndex) {
+                    Spacer(Modifier.height(10.dp))
                 }
             }
         }
@@ -370,11 +412,113 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
 }
 
 @Composable
+private fun BuiltInFaceRow(
+    face: XiaoBuiltInWatchFace,
+    enabled: Boolean,
+    onInstall: () -> Unit,
+) {
+    val context = LocalContext.current
+    var preview by remember(face.file) { mutableStateOf<android.graphics.Bitmap?>(null) }
+    LaunchedEffect(face.file) {
+        preview = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            XiaoBuiltInWatchFaces.readPreview(context, face)
+        }
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+            .border(
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                RoundedCornerShape(16.dp),
+            )
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(width = 60.dp, height = 76.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(StepBlue.copy(alpha = 0.28f), MaterialTheme.colorScheme.surface),
+                    ),
+                )
+                .border(
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    RoundedCornerShape(12.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bitmap = preview
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "内置表盘预览：${face.name}",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    face.name.take(6),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                face.name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                "ID ${face.id} · ${formatXiaoSize(face.sizeBytes)} · ${face.author}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (face.license != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    face.license,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Button(
+                onClick = onInstall,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Mint,
+                    contentColor = MaterialTheme.colorScheme.background,
+                ),
+            ) {
+                Icon(Icons.Rounded.Wallpaper, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("安装到手环")
+            }
+        }
+    }
+}
+
+@Composable
 private fun WatchfaceRow(
     info: XiaomiWatchfaceInfo,
     enabled: Boolean,
     previewRevision: Int,
     onSelect: () -> Unit,
+    onSetPreview: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -404,7 +548,7 @@ private fun WatchfaceRow(
     ) {
         Box(
             Modifier
-                .size(width = 52.dp, height = 64.dp)
+                .size(width = 60.dp, height = 76.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(
                     Brush.linearGradient(
@@ -417,7 +561,8 @@ private fun WatchfaceRow(
                 .border(
                     BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                     RoundedCornerShape(12.dp),
-                ),
+                )
+                .clickable(onClick = onSetPreview),
             contentAlignment = Alignment.Center,
         ) {
             val bitmap = preview
@@ -432,7 +577,7 @@ private fun WatchfaceRow(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         "10:08",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Spacer(Modifier.height(2.dp))
@@ -477,25 +622,26 @@ private fun WatchfaceRow(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (!info.active || info.canDelete) {
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!info.active) {
-                        TextButton(onClick = onSelect, enabled = enabled) {
-                            Text("设为当前", color = Mint)
-                        }
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = onSetPreview) {
+                    Text(if (preview == null) "设预览图" else "换预览图", color = StepBlue)
+                }
+                if (!info.active) {
+                    TextButton(onClick = onSelect, enabled = enabled) {
+                        Text("设为当前", color = Mint)
                     }
-                    if (info.canDelete && !info.active) {
-                        TextButton(onClick = onDelete, enabled = enabled) {
-                            Icon(
-                                Icons.Rounded.Delete,
-                                contentDescription = null,
-                                tint = PulseRed,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text("删除", color = PulseRed)
-                        }
+                }
+                if (info.canDelete && !info.active) {
+                    TextButton(onClick = onDelete, enabled = enabled) {
+                        Icon(
+                            Icons.Rounded.Delete,
+                            contentDescription = null,
+                            tint = PulseRed,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("删除", color = PulseRed)
                     }
                 }
             }

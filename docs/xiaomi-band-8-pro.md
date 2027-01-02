@@ -94,6 +94,15 @@
     手环列表协议只回 id / name / active / canDelete，不返回预览图，因此选中或安装 `.bin`
     时把解出的预览按表盘 id 缓存到 `XiaomiWatchfacePreviewStore`，列表按 id 显示真预览；
     内置表盘没有本地 `.bin`，显示表盘样式占位并标注「无预览」。
+    官方 App 的内置表盘缩略图来自小米云表盘接口（Mi Fitness 3.62.0 的 RN 表盘页调
+    `/ops/v1/mall/v4/watchface/*`，不带账号 cookie 直接 401），本应用不接账号，所以改为
+    **手动设预览图**：列表每行「设预览图/换预览图」（点缩略图也行）从相册选一张图，
+    压到 ≤480px 存进 `XiaomiWatchfacePreviewStore`（按表盘 id 缓存），之后按真图显示。
+    随 APK 打包的内置表盘预览由 `XiaoBuiltInWatchFaces.syncPreviews()` 在 DeviceViewModel
+    启动时按 id 幂等同步进缓存，所以不论走 UI 安装还是 adb 调试通道安装都能显示真图。
+  - **设备名**：配对记录里的显示名（首页标题、设备页设备卡都读它）。配对表单切型号时，
+    如果名称还是空的或仍是某个型号的默认名（`DeviceKind.defaultName`），会自动换成新选型号的
+    默认名；从系统已配对蓝牙设备里选时同样替换；设备管理页每个设备有「改名」（带「用默认名」一键填）。
   - **日历同步**（`type=12 subtype=1`，`Calendar.calendarSync`）：读系统日历未来 30 天、
     最多 50 条事件（标题/描述/地点/起止/提前提醒分钟数）下发到手环；滴答清单开启
     「同步到系统日历」后，其带时间的待办也会随日历进手环。需 `READ_CALENDAR` 权限。
@@ -126,12 +135,66 @@
     `subtype=14` `notificationReplyStatus` 0/1）：手环选快捷回复后，手机给来电号码发短信
     （`SmsManager`，需 `SEND_SMS` 运行时权限）并拒接当前来电；8 Pro 设置页「快捷回复短语」
     卡片提供短信权限授予入口，缺权限时回 ACK 失败。
+  - **表盘小组件（卡片）**（`type=2`：`GET_WIDGET_GROUP_LIST=51` /
+    `SET_WIDGET_GROUP_LIST=52`、`GET_SUPPORT_WIDGET_LIST=53`；`System.widget_group_list=28`
+    `= WidgetGroup.List{groups=1, full=2, config=3}`、`System.widget_v2_list=29`）：
+    表盘左右滑/下滑看到的那几张卡片就是 `WidgetGroup`（`sequency=1` + 模板 `style=2` +
+    若干 `WidgetV2{style=1, function=2, sub_type=3, name=4, sport_type=5, app_id=6, app_name=7}`）。
+    连接后读 51/53 —— **要在认证后错开 ~1.2s 再发**（认证瞬间一口气发二十多条时手环不回这两条），
+    存 prefs；设备页「小组件」磁贴/独立页（`device-xiao-widget`）按卡片列出格子，「更换」=
+    把某个格子换成同尺寸（同 `style`）的另一个小组件。**SET 只带改动的那一组、`full=false`、
+    不带 config**（照 Mi Fitness `WidgetGroupEditFragment.getUpdateWidgetGroupList`）；
+    手环按模板校验「widget 数 == 模板格子数」，拿整份 4 组或删掉一个格子的 SET 都会回
+    `status=3 SET_FAILED`。实测（固件 1.6.113）：4 张卡片 = `[8192: 天气(style4)+运动(style2,
+    sport=1 户外跑步)]`、`[2048: 心率+血氧+睡眠]`、`[1024: 微信支付+支付宝+音乐]`、
+    `[16384: 小爱同学]`，支持列表 95 项；把「户外跑步」格子换成 `步数(style2, sub=3106)`
+    后 `status=0`、回读生效。运动类小组件 `function=16`、`sport_type` 是 SportType（1=户外跑步）。
+  - **快捷方式（`SHORTCUT_1/2/3`：GET 35/36/37、SET 32/33/34，支持列表 38，
+    `System.shortcut=12`）**：Mi Fitness 3.62.0 里有实现（`BleShortcutViewModel`），但
+    **固件 1.6.113 完全无应答** —— 表盘上「滑动会进什么」实际走的是上面的「小组件（卡片）」，
+    不是 shortcut；协议字段留档备查，代码未接入。
 - 仍不支持（会记日志并返回失败）：睡眠借槽、华米手环 5 那套设置（佩戴手/抬腕/滑动解锁/
   勿扰/夜间模式/快捷方式）—— 8 Pro 的对应设置请用上面的「8 Pro 设置」或官方 App。
 - **小爱同学**：8 Pro 无麦克风，手环侧小爱同学入口需手机侧语音助手接管（需装小爱同学并登录
   小米账号）；OPPO/ColorOS 手机上可用「小布助手」（`com.heytap.speechassist`），
   通知转发页提供一键拉起入口。OronBox 的 AIVS/Opus 语音通道属于新版 V2 协议，
   8 Pro 固件 1.6.113 走 V1，不适用。
+
+- **快应用安装（.rpk）**：应用列表页「安装快应用」卡片，选 rpk → 解析包内 manifest.json
+  （包名/版本）→ `ThirdpartyApp.PREPARE_INSTALL_APP`（type=20 id=1，AppInstaller.Request）
+  → 手环回 READY → DataUpload（type=64）分片上传 → 手环自动安装并回
+  `REPORT_INSTALL_RESULT`（code=0 成功；60 秒没回按超时失败）。协议字段对照
+  OronBox `protos/xiaomi/wear_thirdparty_app.proto`（与 Gadgetbridge 同源）。
+  注意 8 Pro 快应用上限 20 个；手环同一时间只服务一个连接，安装前别让别的 App 占着。
+  首个安装对象是 GymBuddy（`com.pt123123.gymbuddy`，gymbuddy-watch 工程）。
+  GymBuddy 踩过的两个坑（2027-01-02 修复）：
+  - **图标必须是 192x192**（Vela manifest 文档原文「提供 192x192 大小的即可」）。
+    之前给的 96x96 在手环桌面上显示成 2x2 平铺的小块；图标用
+    `gymbuddy-watch/tools/make-icon.py` 照手机版 gymbuddy 的矢量重画
+    （渐变蓝杠铃片 + 银杆，深色圆底），别随手放占位图。
+  - **手环会按包名缓存旧版本的图标和应用名**：改了 logo / name 后光 versionCode+1
+    重装，桌面上可能还是旧的；看到旧图标先在手环上卸载该应用再装新 rpk。
+  - **字号下限 18px**（designWidth 336 = 1 CSS px 对 1 物理px，18px 只有 9dp）：
+    再小的字在手上根本看不清，body 文本给 21~22px，标题 32px 起。
+
+- **✅ 真机实测（2027-01-02）：表盘 + 快应用安装全部成功落盘。** 表盘 6 张内置全部
+  装上（WF_LIST 13 个 = 7 出厂 + 6 自定义），GymBuddy（com.pt123123.gymbuddy v1）
+  出现在 GET_INSTALLED_LIST 且可卸载。
+  **此前的「固件墙」结论是误判**，真正根因是 V1 mass 分片的加密格式与手环约定不符：
+  - protobuf 通道：递增 counter nonce（encNonce + 0 + counter）+ 密文前带 u16 counter；
+  - **mass 分片通道：固定 nonce（encNonce + 8 字节零）+ 密文不带 counter 前缀**
+    （对齐 OronBox `XiaomiSppV1Codec.encodeData`，与手环→手机方向 `decryptV1` 对称）。
+    之前误用了 protobuf 的 counter 格式发分片，手环解密失败后**静默丢弃**——传输层
+    应答（prepare READY、DONE、ack=1）全部正常，极具迷惑性。判据教训：
+    **只有带 id 的 WF_LIST / GET_INSTALLED_LIST 明细才算数，DONE/ack 只是传输层信号。**
+  - 排查中试过的 slice-4/-6、节流、versionCode=114514 都不是变量；V1 mass 的
+    partSize = chunkSize − 4（OronBox `_sendV1File`），分片裸发无 SAR（SAR 仅 V2 启动，
+    `if (!sppV1) sar.start()`）。
+  调试通道保留：adb 发 `am start -n com.mibandhub.app/.MainActivity -a
+  com.mibandhub.app.action.DEBUG_INSTALL --es target faces|rpk|applist
+  [--es path <app可读路径>] [--es name <表盘名>]`，结果看 logcat tag DebugInstall
+  （经 MainActivity 转发，服务非导出）。V1 SPP 会话里 protocol==V1（OronBox 目录
+  写死 m67=sppV1，一致）；WF_LIST 日志已带 id/名字明细便于排查。
 
 ## 真机实测记下的几条（改代码前先看）
 

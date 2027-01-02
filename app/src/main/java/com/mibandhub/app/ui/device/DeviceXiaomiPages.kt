@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.MonitorHeart
@@ -36,7 +37,10 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,6 +72,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mibandhub.app.proto.xiaomi.XiaomiAlarm
 import com.mibandhub.app.proto.xiaomi.XiaomiReminder
+import com.mibandhub.app.proto.xiaomi.XiaomiWidget
 import com.mibandhub.app.proto.xiaomi.XiaomiDndState
 import com.mibandhub.app.proto.xiaomi.XiaomiWorldClockCatalog
 import com.mibandhub.app.service.CalendarSyncManager
@@ -106,6 +111,7 @@ fun XiaomiFeatureGrid(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
     val mediaState by vm.mediaState.collectAsStateWithLifecycle()
     val musicEnabled by vm.xiaoMusicEnabled.collectAsStateWithLifecycle()
     val displayItems by vm.xiaoDisplayItems.collectAsStateWithLifecycle()
+    val widgetGroups by vm.xiaoWidgetGroups.collectAsStateWithLifecycle()
     val watchfaces by vm.xiaoWatchfaces.collectAsStateWithLifecycle()
     val storageInfo by vm.xiaoStorageInfo.collectAsStateWithLifecycle()
     val connected by vm.connected.collectAsStateWithLifecycle()
@@ -192,6 +198,16 @@ fun XiaomiFeatureGrid(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
                 },
                 accent = NotifyAmber,
                 onClick = { onNavigate(DeviceRoutes.XIAOMI_REMINDER) },
+            )
+            XiaomiTile(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.Swipe,
+                title = "小组件",
+                subtitle = widgetGroups.groups.joinToString(" · ") { g ->
+                    g.widgets.joinToString("+") { it.label }
+                }.ifEmpty { "连接后读取" },
+                accent = StepBlue,
+                onClick = { onNavigate(DeviceRoutes.XIAOMI_WIDGET) },
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -1792,11 +1808,336 @@ fun DeviceXiaomiMenuPage(vm: DeviceViewModel, onBack: () -> Unit) {
             }
         }
 
+        Spacer(Modifier.height(12.dp))
+
+        QuickAppInstallCard(vm = vm, connected = connected, busy = vm.appInstallBusy)
+
         Spacer(Modifier.height(10.dp))
         Text(
             "应用列表来自手环当前固件（不同固件可能略有不同）；「更多」分组里的项保持原来的分组。",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** 快应用安装进行中（准备/上传/安装中三个阶段都算忙）。 */
+private val DeviceViewModel.appInstallBusy: Boolean
+    get() = xiaoAppInstall.value.phase in
+        setOf(
+            com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.PREPARING,
+            com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.UPLOADING,
+            com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.APPLYING,
+        )
+
+/** 安装快应用（.rpk）卡片：选文件 → 校验解析 → 上传到手环。 */
+@Composable
+private fun QuickAppInstallCard(vm: DeviceViewModel, connected: Boolean, busy: Boolean) {
+    val picked by vm.pickedApp.collectAsStateWithLifecycle()
+    val fileError by vm.appFileError.collectAsStateWithLifecycle()
+    val installState by vm.xiaoAppInstall.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri -> uri?.let(vm::pickXiaoAppFile) },
+    )
+
+    SectionCard(title = "安装快应用", accent = Mint) {
+        Text(
+            "选择一个 Vela 快应用包（.rpk，zip 容器）。安装前会从包内 manifest.json 读出包名与" +
+                "版本，包体原样上传，手环验签通过后自动安装。",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = {
+                vm.clearPickedApp()
+                picker.launch(arrayOf("*/*"))
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Rounded.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (picked == null) "选择快应用文件（.rpk）" else "换一个文件")
+        }
+
+        val error = fileError
+        if (error != null) {
+            Spacer(Modifier.height(10.dp))
+            NoticeBanner(
+                title = "这个文件不是可用的快应用包",
+                tone = PulseRed,
+                detail = error,
+                hint = "快应用是 .rpk（zip 容器，内含 manifest.json）；表盘是 5A A5 开头的 .bin，两者不通用。",
+            )
+        }
+
+        val file = picked
+        if (file != null) {
+            Spacer(Modifier.height(12.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(12.dp),
+            ) {
+                Text(
+                    file.appName,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${file.packageName} · v${file.versionName} (${file.versionCode}) · " +
+                        formatQuickAppSize(file.sizeBytes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = { vm.installPickedXiaoApp() },
+                enabled = connected && !busy,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Mint,
+                    contentColor = MaterialTheme.colorScheme.background,
+                ),
+            ) {
+                Text(if (busy) "正在安装…" else "安装到手环")
+            }
+        }
+
+        // ---- 安装进度 / 结果 ----
+        if (installState.phase != com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.IDLE) {
+            Spacer(Modifier.height(12.dp))
+            when (installState.phase) {
+                com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.PREPARING,
+                com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.UPLOADING,
+                com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.APPLYING,
+                -> {
+                    Text(
+                        installState.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val fraction = (installState.percent / 100f).coerceIn(0f, 1f)
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(fraction)
+                                .height(6.dp)
+                                .background(Mint),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "${installState.percent}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Mint,
+                    )
+                }
+
+                com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.DONE -> {
+                    NoticeBanner(
+                        title = "快应用安装完成",
+                        tone = Mint,
+                        detail = installState.message.ifBlank { "新快应用已安装到手环" },
+                    )
+                }
+
+                com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.FAILED -> {
+                    NoticeBanner(
+                        title = "快应用安装失败",
+                        tone = PulseRed,
+                        detail = installState.message.ifBlank { "未知原因" },
+                        hint = "手环上不会有残留，检查文件后可重试；8 Pro 上限 20 个快应用。",
+                    )
+                }
+
+                com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase.IDLE -> Unit
+            }
+        }
+    }
+}
+
+private fun formatQuickAppSize(bytes: Int): String = when {
+    bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / 1024f / 1024f)
+    bytes >= 1024 -> "%.1f KB".format(bytes / 1024f)
+    else -> "$bytes B"
+}
+
+// ---------------------------------------------------------------------------
+// 表盘小组件（WidgetGroup / WidgetV2）
+// ---------------------------------------------------------------------------
+
+/** 小组件样式名（WidgetStyle：1/2/4 = 1×1、1×2、2×2，8/9/10 = 方形/长条/圆形）。 */
+private fun widgetStyleLabel(style: Int): String = when (style) {
+    1 -> "1×1"
+    2 -> "1×2"
+    3 -> "2×1"
+    4 -> "2×2"
+    5 -> "2×1 图文"
+    8 -> "方形"
+    9 -> "长条"
+    10 -> "圆形"
+    else -> "样式 $style"
+}
+
+/** 小组件副标题：样式 + 变体编号，方便区分支持列表里同名的多个变体。 */
+private fun widgetSubtitle(w: XiaomiWidget): String = "${widgetStyleLabel(w.style)} · 变体 ${w.subType}"
+
+/**
+ * 8 Pro 的表盘小组件（卡片）：表盘左右滑 / 下滑看到的那几张卡片，每张卡片里是固定几个格子。
+ *
+ * 协议（Mi Fitness 3.62.0 `wear_system.proto`，OronBox 同源；固件 1.6.113 实测）：
+ *   GET_WIDGET_GROUP_LIST=51 → System.widget_group_list(28) = WidgetGroup.List
+ *   SET_WIDGET_GROUP_LIST=52 ← 只带改动的那一组、full=false、不带 config
+ *   GET_SUPPORT_WIDGET_LIST=53 → System.widget_v2_list(29) = WidgetV2.List
+ *
+ * 卡片模板的格子数固定（手环校验「widget 数 == 模板格子数」，删格子会回 SET_FAILED），
+ * 所以这里只做「换格子里的功能」：换成同尺寸（同 style）的另一个小组件。
+ * 「运动」类小组件（function=16，sport_type=1 就是户外跑步）误触会直接进运动界面，
+ * 不想要就换掉。
+ */
+@Composable
+fun DeviceXiaomiWidgetPage(vm: DeviceViewModel, onBack: () -> Unit) {
+    val groupList by vm.xiaoWidgetGroups.collectAsStateWithLifecycle()
+    val support by vm.xiaoSupportWidgets.collectAsStateWithLifecycle()
+    val supported by vm.xiaoWidgetSupported.collectAsStateWithLifecycle()
+    val connected by vm.connected.collectAsStateWithLifecycle()
+    val status by vm.settingsStatus.collectAsStateWithLifecycle()
+
+    // 正在换哪个格子：(组下标, 格子下标, 当前小组件)
+    var editing by remember { mutableStateOf<Triple<Int, Int, XiaomiWidget>?>(null) }
+
+    LaunchedEffect(Unit) { vm.clearSettingsStatus() }
+
+    SubPage("小组件", onBack, status = status, statusAccent = StepBlue) {
+        if (!connected) {
+            NoticeBanner(
+                title = "手环未连接",
+                tone = NotifyAmber,
+                detail = "小组件保存在手环上，连接后才能读取和修改。",
+                hint = "回到设备页点「连接手环」后再进来。",
+            )
+            Spacer(Modifier.height(12.dp))
+        } else if (!supported) {
+            NoticeBanner(
+                title = "手环还没上报小组件",
+                tone = NotifyAmber,
+                detail = "连接后等几秒，或退出重进本页。",
+                hint = "连接手环后这里会显示手环当前回读的卡片与小组件。",
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+
+        groupList.groups.forEachIndexed { groupIndex, group ->
+            SectionCard(
+                title = "卡片 ${group.sequency.coerceAtLeast(groupIndex + 1)}",
+                accent = StepBlue,
+            ) {
+                Text(
+                    "表盘上滑到这一张卡片时看到的格子（模板 ${group.style}）。",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                group.widgets.forEachIndexed { wi, w ->
+                    if (wi > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(w.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                widgetSubtitle(w),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = { editing = Triple(groupIndex, wi, w) },
+                            enabled = connected && support.isNotEmpty(),
+                        ) {
+                            Text("更换", color = if (connected && support.isNotEmpty()) StepBlue else MaterialTheme.colorScheme.outline)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        Text(
+            "卡片和格子由手环模板决定，格子数不能增减（手环会校验并拒绝）；每个格子里的功能可以换成同尺寸的其他小组件。" +
+                "「运动」类小组件（如户外跑步）误触会直接进运动界面，不想要就点「更换」换掉。",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    editing?.let { (groupIndex, widgetIndex, current) ->
+        // 只列同一种样式（同尺寸格子）的小组件；同名多版本只留一个
+        val options = remember(support, current) {
+            support.filter { it.style == current.style }
+                .distinctBy { it.function to it.label }
+                .filter { it.key != current.key }
+        }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("更换「${current.label}」") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (options.isEmpty()) {
+                        Text(
+                            "手环没有上报同一尺寸的其他小组件。",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    options.forEach { w ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    vm.replaceXiaoWidget(groupIndex, widgetIndex, w)
+                                    editing = null
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(w.label, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    widgetSubtitle(w),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { editing = null }) { Text("取消") } },
         )
     }
 }

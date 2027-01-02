@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         ensurePermissionsAndStartService()
+        forwardDebugInstall(intent)
 
         val initial = intent.getStringExtra(EXTRA_TARGET_ROUTE)
         setContent {
@@ -50,6 +51,22 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         // singleTop：应用已在栈顶时点桌面控件走这条，而不是 onCreate。
         intent.getStringExtra(EXTRA_TARGET_ROUTE)?.let { targetRoute = it }
+        forwardDebugInstall(intent)
+    }
+
+    /**
+     * adb 调试安装通道的中继：服务不导出，shell 的 startservice 发不进去，
+     * 所以从 exported 的 Activity 收 [BandService.ACTION_DEBUG_INSTALL]
+     * 再原样转给服务（参数：target=rpk|faces，path / name）。
+     */
+    private fun forwardDebugInstall(intent: Intent?) {
+        if (intent?.action != BandService.ACTION_DEBUG_INSTALL) return
+        val fwd = Intent(this, BandService::class.java)
+            .setAction(BandService.ACTION_DEBUG_INSTALL)
+            .putExtra(BandService.EXTRA_DEBUG_TARGET, intent.getStringExtra(BandService.EXTRA_DEBUG_TARGET))
+            .putExtra(BandService.EXTRA_DEBUG_PATH, intent.getStringExtra(BandService.EXTRA_DEBUG_PATH))
+            .putExtra(BandService.EXTRA_DEBUG_NAME, intent.getStringExtra(BandService.EXTRA_DEBUG_NAME))
+        ContextCompat.startForegroundService(this, fwd)
     }
 
     override fun onResume() {

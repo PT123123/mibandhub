@@ -19,6 +19,8 @@ import com.mibandhub.app.data.DataSources
 import com.mibandhub.app.data.DeviceKind
 import com.mibandhub.app.data.PairedDevice
 import com.mibandhub.app.data.HealthConnectSleepSource
+import com.mibandhub.app.data.XiaoBuiltInWatchFace
+import com.mibandhub.app.data.XiaoBuiltInWatchFaces
 import com.mibandhub.app.proto.BandSettings
 import com.mibandhub.app.proto.FULL_HISTORY_DAYS
 import com.mibandhub.app.proto.xiaomi.XiaomiAlarm
@@ -26,9 +28,13 @@ import com.mibandhub.app.proto.xiaomi.XiaomiDisplayItem
 import com.mibandhub.app.proto.xiaomi.XiaomiDndState
 import com.mibandhub.app.proto.xiaomi.XiaomiMediaState
 import com.mibandhub.app.proto.xiaomi.XiaomiReminder
+import com.mibandhub.app.proto.xiaomi.XiaomiWidget
+import com.mibandhub.app.proto.xiaomi.XiaomiWidgetGroupList
 import com.mibandhub.app.proto.xiaomi.XiaomiStorageInfo
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceFile
+import com.mibandhub.app.proto.xiaomi.XiaomiQuickAppFile
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInfo
+import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallPhase
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallState
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfacePreviewStore
 import com.mibandhub.app.proto.xiaomi.XiaomiWorldClockCatalog
@@ -46,6 +52,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -373,6 +380,11 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
 
     val xiaoDisplayItems: StateFlow<List<XiaomiDisplayItem>> =
         prefs.xiaoDisplayItems.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val xiaoWidgetGroups: StateFlow<XiaomiWidgetGroupList> =
+        prefs.xiaoWidgetGroups.stateIn(viewModelScope, SharingStarted.Eagerly, XiaomiWidgetGroupList())
+    val xiaoSupportWidgets: StateFlow<List<XiaomiWidget>> =
+        prefs.xiaoSupportWidgets.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val xiaoWidgetSupported: StateFlow<Boolean> = session.xiaoWidgetSupported
     val xiaoStorageInfo: StateFlow<XiaomiStorageInfo?> = session.xiaoStorageInfo
     val xiaoWristSupported: StateFlow<Boolean> = session.xiaoWristSupported
     val xiaoAppLayout: StateFlow<Int> =
@@ -448,6 +460,21 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     /** 表盘安装进度。 */
     val xiaoWatchfaceInstall: StateFlow<XiaomiWatchfaceInstallState> = session.xiaomiWatchfaceInstall
 
+    /** 快应用（.rpk）安装进度 —— 直通会话层的状态。 */
+    val xiaoAppInstall: StateFlow<XiaomiWatchfaceInstallState> = session.xiaomiAppInstall
+
+    /** 用户刚选中的快应用 rpk 文件（解析成功才非 null）。 */
+    private val _pickedApp = MutableStateFlow<XiaomiQuickAppFile?>(null)
+    val pickedApp: StateFlow<XiaomiQuickAppFile?> = _pickedApp.asStateFlow()
+
+    /** 选 rpk 文件失败的原因。 */
+    private val _appFileError = MutableStateFlow<String?>(null)
+    val appFileError: StateFlow<String?> = _appFileError.asStateFlow()
+
+    /** 随 APK 打包的 8 Pro 内置表盘（assets/watchfaces8pro/，与手环 5 的内置表盘互不相干）。 */
+    val xiaoBuiltInFaces: StateFlow<List<XiaoBuiltInWatchFace>> =
+        MutableStateFlow(XiaoBuiltInWatchFaces.load(app)).asStateFlow()
+
     /** 用户刚选中的小米表盘文件（解析成功才非 null）。 */
     private val _pickedWatchface = MutableStateFlow<XiaomiWatchfaceFile?>(null)
     val pickedWatchface: StateFlow<XiaomiWatchfaceFile?> = _pickedWatchface.asStateFlow()
@@ -455,6 +482,16 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     /** 预览缓存写入版本号，变更时让手环表盘列表重新按 id 读取预览。 */
     private val _xiaoWatchfacePreviewRevision = MutableStateFlow(0)
     val xiaoWatchfacePreviewRevision: StateFlow<Int> = _xiaoWatchfacePreviewRevision.asStateFlow()
+
+    init {
+        // 启动时把内置表盘预览按 id 缓存好：手环 WF_LIST 不回预览，任何安装路径
+        // （UI 安装 / adb 调试通道 / 其他工具）都能在「手环上的表盘」里显示真图。
+        viewModelScope.launch(Dispatchers.IO) {
+            if (XiaoBuiltInWatchFaces.syncPreviews(app) > 0) {
+                _xiaoWatchfacePreviewRevision.value++
+            }
+        }
+    }
 
     /** 选文件/解析失败的原因。 */
     private val _watchfaceFileError = MutableStateFlow<String?>(null)
@@ -922,6 +959,17 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
         session.applyXiaoAppLayout(layout)
     }
 
+    /** 把某张卡片里的某个小组件换成另一个（同一张卡片整组下发，手环回读为准）。 */
+    fun replaceXiaoWidget(groupIndex: Int, widgetIndex: Int, newWidget: XiaomiWidget) = xiaoSetting("小组件") {
+        val list = xiaoWidgetGroups.value
+        val group = list.groups.getOrNull(groupIndex) ?: return@xiaoSetting
+        if (widgetIndex !in group.widgets.indices) return@xiaoSetting
+        val next = group.copy(
+            widgets = group.widgets.mapIndexed { i, w -> if (i == widgetIndex) newWidget else w },
+        )
+        session.applyXiaoWidgetGroup(next)
+    }
+
     fun setXiaoWristMode(mode: Int) = xiaoSetting("抬腕亮屏") {
         session.applyXiaoWristScreen(
             mode = mode,
@@ -1020,6 +1068,40 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
         _watchfaceFileError.value = null
     }
 
+    /**
+     * 给手环上的某个表盘手动设一张预览图（从相册选）。
+     *
+     * 8 Pro 的表盘列表只回 id / 名字，手环不给预览图、小米云表盘接口要账号 ——
+     * 内置表盘只能由用户自己给一张图当缩略图（存进 PreviewStore，按表盘 id 匹配）。
+     */
+    fun setXiaoWatchfacePreview(id: String, uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val app = getApplication<Application>()
+                    val raw = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("无法读取图片")
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+                    var sample = 1
+                    val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                    while (maxSide / sample > 480) sample *= 2
+                    android.graphics.BitmapFactory.decodeByteArray(
+                        raw,
+                        0,
+                        raw.size,
+                        android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
+                    ) ?: throw IllegalStateException("图片解码失败")
+                }
+                XiaomiWatchfacePreviewStore.save(getApplication(), id, bitmap)
+                _xiaoWatchfacePreviewRevision.value++
+            } catch (e: Exception) {
+                Log.w(TAG, "设置表盘预览图失败", e)
+                _settingsStatus.value = "设置预览图失败：${e.message}"
+            }
+        }
+    }
+
     fun installPickedXiaoWatchface() {
         val file = _pickedWatchface.value
         if (file == null) {
@@ -1032,6 +1114,84 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
         }
         session.installXiaoWatchface(file)
         _settingsStatus.value = "开始安装表盘「${file.name}」"
+    }
+
+    /**
+     * 安装一张内置表盘（assets/watchfaces8pro/）：读包 → 解析校验 → 存预览 → 上传。
+     *
+     * 走的是和「选文件安装」完全同一条链路（[session.installXiaoWatchface]）——
+     * 内置只是省掉「从文件管理器挑文件」这一步，不另开通道。
+     */
+    fun installBuiltInXiaoWatchface(face: XiaoBuiltInWatchFace) {
+        if (xiaoWatchfaceInstall.value.phase in
+            setOf(
+                XiaomiWatchfaceInstallPhase.PREPARING,
+                XiaomiWatchfaceInstallPhase.UPLOADING,
+                XiaomiWatchfaceInstallPhase.APPLYING,
+            )
+        ) {
+            return
+        }
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能安装表盘"
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val parsed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val bytes = XiaoBuiltInWatchFaces.readPayload(getApplication(), face)
+                    XiaomiWatchfaceFile.parse(bytes).getOrThrow()
+                }
+                parsed.preview?.let { preview ->
+                    XiaomiWatchfacePreviewStore.save(getApplication(), parsed.id, preview)
+                    _xiaoWatchfacePreviewRevision.value++
+                }
+                session.installXiaoWatchface(parsed)
+                _settingsStatus.value = "开始安装内置表盘「${face.name}」"
+            } catch (e: Exception) {
+                Log.w(TAG, "内置表盘解析失败：${face.file}", e)
+                _watchfaceFileError.value =
+                    "内置表盘「${face.name}」读不出来：${e.message}（换个构建产物试试）"
+            }
+        }
+    }
+
+    /** 选中一个本地 rpk 快应用文件并解析（读字节在 IO 线程）。 */
+    fun pickXiaoAppFile(uri: Uri) {
+        viewModelScope.launch {
+            _appFileError.value = null
+            _pickedApp.value = null
+            try {
+                val bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("无法读取文件")
+                }
+                XiaomiQuickAppFile.parse(bytes)
+                    .onSuccess { _pickedApp.value = it }
+                    .onFailure { e -> _appFileError.value = e.message ?: "rpk 文件解析失败" }
+            } catch (e: Exception) {
+                _appFileError.value = "读取文件失败：${e.message}"
+            }
+        }
+    }
+
+    fun clearPickedApp() {
+        _pickedApp.value = null
+        _appFileError.value = null
+    }
+
+    /** 安装刚选中的快应用 rpk。 */
+    fun installPickedXiaoApp() {
+        val file = _pickedApp.value ?: run {
+            _appFileError.value = "先选择一个 rpk 快应用文件"
+            return
+        }
+        if (!isLinked()) {
+            _settingsStatus.value = "先连接手环，才能安装快应用"
+            return
+        }
+        session.installXiaoApp(file.packageName, file.appName, file.versionCode, file.bytes)
+        _settingsStatus.value = "开始安装快应用「${file.appName}」"
     }
 
     /** 8 Pro 日历同步开关：偏好立即保存，连接时下发未来 30 天日程。 */

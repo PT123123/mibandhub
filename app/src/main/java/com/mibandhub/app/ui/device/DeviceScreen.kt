@@ -59,6 +59,7 @@ object DeviceRoutes {
     const val XIAOMI_HEALTH = "device-xiao-health"
     const val XIAOMI_MEDIA = "device-xiao-media"
     const val XIAOMI_MENU = "device-xiao-menu"
+    const val XIAOMI_WIDGET = "device-xiao-widget"
 
     /** 配对表单页（填 MAC / AuthKey 的那一页）。 */
     const val PAIRING_FORM = "pairing"

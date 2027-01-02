@@ -73,6 +73,7 @@ class XiaomiBandSession(
 ) {
     private companion object {
         const val TAG = "XiaomiBandSession"
+        const val TAG_DEBUG_APP = "DebugInstall"
         const val VERSION_TIMEOUT_MS = 5_000L
         const val AUTH_TIMEOUT_MS = 20_000L
         const val FETCH_LIST_TIMEOUT_MS = 10_000L
@@ -118,6 +119,10 @@ class XiaomiBandSession(
     private val _watchfaceInstall = MutableStateFlow(XiaomiWatchfaceInstallState())
     val watchfaceInstall: StateFlow<XiaomiWatchfaceInstallState> = _watchfaceInstall
 
+    /** 快应用（.rpk）安装进度 —— 复用表盘安装的状态形状（阶段/百分比/名字/消息）。 */
+    private val _appInstall = MutableStateFlow(XiaomiWatchfaceInstallState())
+    val xiaomiAppInstall: StateFlow<XiaomiWatchfaceInstallState> = _appInstall
+
     private val _storageInfo = MutableStateFlow<XiaomiStorageInfo?>(null)
     val storageInfo: StateFlow<XiaomiStorageInfo?> = _storageInfo
 
@@ -137,6 +142,10 @@ class XiaomiBandSession(
     private val _dndModeBased = MutableStateFlow(false)
     val dndModeBased: StateFlow<Boolean> = _dndModeBased
 
+    /** 表盘小组件是否可读：手环对 GET 51 回了 widget_group_list 才开放 UI。 */
+    private val _widgetSupported = MutableStateFlow(false)
+    val widgetSupported: StateFlow<Boolean> = _widgetSupported
+
     private data class PendingWatchfaceUpload(
         val id: String,
         val name: String,
@@ -147,7 +156,17 @@ class XiaomiBandSession(
     private var pendingWatchfaceUpload: PendingWatchfaceUpload? = null
     private var pendingIconUpload: PendingWatchfaceUpload? = null
     private var pendingIconPackage: String? = null
+    private var pendingAppUpload: PendingWatchfaceUpload? = null
     private var uploadJob: Job? = null
+    /** 调试仪表：手环回过的 V2 ACK seq 集合。 */
+    private val ackedSeqs = mutableSetOf<Int>()
+    /** 调试仪表：本端发出的 V2 DATA seq 计数。 */
+    private var sentSeqCount = 0
+    /** 快应用上传完之后等手环回 REPORT_INSTALL_RESULT 的兜底计时。 */
+    private var appResultTimeoutJob: Job? = null
+
+    /** DataUpload 通道当前在传哪类文件（应答处理按它分流）。 */
+    private enum class UploadKind { WATCHFACE, ICON, APP }
     /** 串行化 SPP 写包（命令 + 表盘数据分片共用 frameSerial / 加密计数器）。 */
     private val txLock = Any()
 
@@ -563,7 +582,10 @@ class XiaomiBandSession(
                 conn?.write(XiaomiSpp.encodeV2(XiaomiSpp.V2_TYPE_ACK, p.seq, ByteArray(0)))
             }
 
-            XiaomiSpp.V2_TYPE_ACK -> { /* 手环确认收到我们的包 */ }
+            XiaomiSpp.V2_TYPE_ACK -> {
+                // 手环确认收到我们的包。调试仪表：记录 seq，快应用上传后核对覆盖率。
+                synchronized(ackedSeqs) { ackedSeqs.add(p.seq) }
+            }
             else -> log("未识别的 V2 包类型 ${p.type}")
         }
     }
@@ -706,6 +728,13 @@ class XiaomiBandSession(
                 delay(600)
                 syncCalendarNow()
             }
+            // 表盘小组件（卡片）：认证瞬间一口气发二十多条命令时手环不回 51/53，错开 1.2 秒再要
+            delay(1200)
+            val ids = listOf(
+                XiaomiCommands.SYS_GET_WIDGET_GROUP_LIST,
+                XiaomiCommands.SYS_GET_SUPPORT_WIDGET_LIST,
+            )
+            log("小组件查询已发送：${ids.map { "$it=${sendCommand(XiaomiCommands.systemGet(it))}" }}")
         }
     }
 
@@ -777,7 +806,7 @@ class XiaomiBandSession(
     /**
      * 发一个数据分片（Channel MASS / V2 DATA）。
      *
-     * V1 走整包 AES-CCM（和 protobuf 命令同一个加密计数器，密文前带 u16 计数器）；
+     * V1 走整包 AES-CCM，固定 nonce、密文不带 counter（区别于 protobuf 通道，见 sendMassChunk）；
      * V2 的 Data 通道按 Gadgetbridge 是明文（opCode=1），见 `XiaomiSppPacketV2.DataPacket`。
      */
     private fun sendMassChunk(chunk: ByteArray): Boolean {
@@ -791,30 +820,29 @@ class XiaomiBandSession(
                 )
                 val frame = XiaomiSpp.encodeV2(XiaomiSpp.V2_TYPE_DATA, packetSeq, data)
                 packetSeq = (packetSeq + 1) and 0xff
+                sentSeqCount++
                 return connection.write(frame)
             }
             if (!encryptionInitialized) {
                 log("数据通道未加密初始化，放弃发送分片")
                 return false
             }
-            val counter = encryptionCounter + 1
-            encryptionCounter = counter
+            // V1 mass 分片加密：固定 nonce（encryptionNonce + 8 字节零），密文不带
+            // counter 前缀 —— 对齐 OronBox encodeData 与手环侧解包约定（同 decryptV1
+            // 的对称格式）。递增 counter 只用于 protobuf 通道，混用会导致手环解密
+            // 失败并静默丢弃分片（2027-01-02 真机验证的根因）。
             val nonce = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
                 .put(encryptionNonce)
                 .putInt(0)
-                .putInt(counter)
+                .putInt(0)
                 .array()
             val enc = XiaomiCrypto.aesCcmEncrypt(encryptionKey, nonce, chunk)
-            val payload = ByteBuffer.allocate(2 + enc.size).order(ByteOrder.LITTLE_ENDIAN)
-                .putShort(counter.toShort())
-                .put(enc)
-                .array()
             val frame = XiaomiSpp.encodeV1(
                 rawChannel = XiaomiSpp.V1_CH_MASS,
                 opCode = XiaomiSpp.V1_OP_SEND,
                 frameSerial = frameCounter,
                 dataType = XiaomiSpp.V1_DATA_ENCRYPTED,
-                payload = payload,
+                payload = enc,
             )
             frameCounter = (frameCounter + 1) and 0xff
             return connection.write(frame)
@@ -869,6 +897,7 @@ class XiaomiBandSession(
             XiaomiCommands.TYPE_SCHEDULE -> handleSchedule(pb)
             XiaomiCommands.TYPE_MUSIC -> handleMusic(pb)
             XiaomiCommands.TYPE_WATCHFACE -> handleWatchface(pb)
+            XiaomiCommands.TYPE_THIRDPARTY_APP -> handleThirdpartyApp(pb)
             XiaomiCommands.TYPE_DATA_UPLOAD -> handleDataUpload(pb)
             else -> log("未处理的小米命令 type=${pb.int(1)} subtype=${pb.int(2)}")
         }
@@ -937,6 +966,12 @@ class XiaomiBandSession(
             XiaomiCommands.SYS_GET_DND_MODE -> handleDnd(sys)
             XiaomiCommands.SYS_GET_WRIST_SCREEN -> handleWristScreen(sys?.message(7))
             XiaomiCommands.SYS_GET_APP_LAYOUT -> handleAppLayout(sys?.message(18))
+            XiaomiCommands.SYS_GET_WIDGET_GROUP_LIST -> handleWidgetGroups(sys?.message(28))
+            XiaomiCommands.SYS_GET_SUPPORT_WIDGET_LIST -> handleSupportWidgets(sys?.message(29))
+            XiaomiCommands.SYS_SET_WIDGET_GROUP_LIST -> {
+                log("小组件设置应答 status=${pb.int(100)}")
+                refreshLater { XiaomiCommands.systemGetWidgetGroups() }
+            }
             XiaomiCommands.SYS_GET_STORAGE_INFO -> {
                 if (pb.int(100) != 0) {
                     log("存储信息：当前固件不支持查询（status=${pb.int(100)}）")
@@ -1207,6 +1242,34 @@ class XiaomiBandSession(
         scope.launch { prefs.setXiaoAppLayout(layout) }
     }
 
+    /** 表盘小组件组（System.widget_group_list = 28）：手环上几张「卡片」的内容。 */
+    private fun handleWidgetGroups(r: PbReader?) {
+        if (r == null) {
+            log("小组件：当前固件不支持查询（无 widget_group_list 应答）")
+            return
+        }
+        _widgetSupported.value = true
+        val list = XiaomiWidgetGroupList.parse(r)
+        log(
+            "小组件组 ${list.groups.size} 组（上限 ${list.maxGroupNumber}，模板 ${list.supportGroupStyles}）：" +
+                list.groups.joinToString(" | ") { g ->
+                    "组${g.sequency}[style=${g.style}]: " + g.widgets.joinToString("、") { it.label }
+                },
+        )
+        scope.launch { prefs.setXiaoWidgetGroups(list) }
+    }
+
+    /** 手环支持的小组件清单（GET_SUPPORT_WIDGET_LIST → System.widget_v2_list = 29）。 */
+    private fun handleSupportWidgets(r: PbReader?) {
+        if (r == null) {
+            log("小组件支持列表：当前固件不支持查询（无 widget_v2_list 应答）")
+            return
+        }
+        val list = r.messages(1).map { XiaomiWidget.parse(it) }
+        log("小组件支持列表 ${list.size} 项")
+        scope.launch { prefs.setXiaoSupportWidgets(list) }
+    }
+
     private fun switcherLabel(value: Int?): String = when (value) {
         null -> "未知"
         1 -> "开"
@@ -1386,7 +1449,10 @@ class XiaomiBandSession(
                     )
                 } ?: emptyList()
                 val activeName = list.firstOrNull { it.active }?.name ?: "无"
-                log("读取到手环表盘 ${list.size} 个（当前：$activeName）")
+                log(
+                    "读取到手环表盘 ${list.size} 个（当前：$activeName）。明细：" +
+                        list.joinToString { "${it.id}/${it.name}${if (it.active) "*" else ""}" },
+                )
                 scope.launch { prefs.setXiaoWatchfaces(list) }
             }
 
@@ -1438,31 +1504,53 @@ class XiaomiBandSession(
         val subtype = pb.int(2)
         when (subtype) {
             XiaomiCommands.UPLOAD_START -> {
-                val isIcon = pendingWatchfaceUpload == null && pendingIconUpload != null
-                val pending = pendingWatchfaceUpload ?: pendingIconUpload
-                if (pending == null) {
+                val kind = when {
+                    pendingWatchfaceUpload != null -> UploadKind.WATCHFACE
+                    pendingIconUpload != null -> UploadKind.ICON
+                    pendingAppUpload != null -> UploadKind.APP
+                    else -> null
+                }
+                val pending = pendingWatchfaceUpload ?: pendingIconUpload ?: pendingAppUpload
+                if (pending == null || kind == null) {
                     log("收到上传应答但没有待上传文件")
                     return
                 }
                 val ack = pb.message(24)?.message(2)
                 if (ack == null) {
-                    if (isIcon) pendingIconUpload = null else failPendingWatchface("上传应答为空")
+                    when (kind) {
+                        UploadKind.ICON -> {
+                            pendingIconUpload = null
+                            log("图标上传被手环拒绝（应答为空）")
+                        }
+                        UploadKind.APP -> failPendingApp("上传应答为空")
+                        UploadKind.WATCHFACE -> failPendingWatchface("上传应答为空")
+                    }
                     return
                 }
                 val unknown2 = ack.int(2)
                 val resume = ack.int(4)
                 val chunkSize = if (ack.has(5)) ack.int(5) else 2048
                 if (unknown2 != 0 || resume != 0 || chunkSize <= 4) {
-                    if (isIcon) {
-                        pendingIconUpload = null
-                        log("图标上传被手环拒绝（unknown2=$unknown2 resume=$resume chunk=$chunkSize）")
-                    } else {
-                        failPendingWatchface("手环不接受上传（unknown2=$unknown2 resume=$resume chunk=$chunkSize）")
+                    when (kind) {
+                        UploadKind.ICON -> {
+                            pendingIconUpload = null
+                            log("图标上传被手环拒绝（unknown2=$unknown2 resume=$resume chunk=$chunkSize）")
+                        }
+                        UploadKind.APP -> failPendingApp(
+                            "手环不接受上传（unknown2=$unknown2 resume=$resume chunk=$chunkSize）",
+                        )
+                        UploadKind.WATCHFACE -> failPendingWatchface(
+                            "手环不接受上传（unknown2=$unknown2 resume=$resume chunk=$chunkSize）",
+                        )
                     }
                     return
                 }
                 log("上传已就绪：分片大小 $chunkSize 字节")
-                if (isIcon) startIconUpload(pending, chunkSize) else startWatchfaceUpload(pending, chunkSize)
+                when (kind) {
+                    UploadKind.WATCHFACE -> startWatchfaceUpload(pending, chunkSize)
+                    UploadKind.ICON -> startIconUpload(pending, chunkSize)
+                    UploadKind.APP -> startAppUpload(pending, chunkSize)
+                }
             }
 
             else -> log("未处理的数据上传命令 subtype=$subtype")
@@ -2028,6 +2116,28 @@ class XiaomiBandSession(
         log("应用布局 -> $layout（${if (ok) "已下发" else "下发失败"}）")
     }
 
+    /**
+     * 更新一张卡片（WidgetGroup）。
+     *
+     * 手环按「一组」收更新：payload 只带这一组、`full=false`、不带 config ——
+     * 和 Mi Fitness 的 `WidgetGroupEditFragment.getUpdateWidgetGroupList` 一致。
+     * 卡片模板的格子数固定（手环校验「widget 数 == 模板格子数」），格子内可以换功能，
+     * 不能直接把格子删掉（删了整组会被回 status=3 SET_FAILED）。
+     */
+    suspend fun applyXiaoWidgetGroup(group: XiaomiWidgetGroup) {
+        if (!_authenticated.value) {
+            log("小组件设置已保存，连接手环后生效")
+            return
+        }
+        val payload = XiaomiWidgetGroupList(groups = listOf(group), full = false)
+        val ok = sendCommand(XiaomiCommands.systemSetWidgetGroups(payload))
+        refreshLater { XiaomiCommands.systemGetWidgetGroups() }
+        log(
+            "小组件组 ${group.sequency} -> ${group.widgets.joinToString("、") { it.label }}" +
+                "（${if (ok) "已下发" else "下发失败"}）",
+        )
+    }
+
     suspend fun applyXiaoMusicControl(enabled: Boolean) {
         prefs.setXiaoMusicEnabled(enabled)
         if (enabled && _authenticated.value) {
@@ -2175,6 +2285,10 @@ class XiaomiBandSession(
         pending: PendingWatchfaceUpload,
         chunkSize: Int,
         isCancelled: () -> Boolean,
+        /** 每片在 [total,current] 前缀之外再扣掉的字节：表盘 4，快应用 6（对齐 OronBox）。 */
+        sliceOverhead: Int = 4,
+        /** 每片之间的强制间隔（毫秒）：快应用通道缓冲小，OronBox 有逐片 ACK 流控，这里用节流近似。 */
+        sliceDelayMs: Long = 0,
         onProgress: (current: Int, total: Int) -> Unit,
     ): Int? {
         // 与 Gadgetbridge XiaomiDataUploadService.doUpload 同布局：
@@ -2194,7 +2308,10 @@ class XiaomiBandSession(
             .putInt(crc.value.toInt())
             .array()
 
-        val partSize = chunkSize - 4
+        // 每片 L2 包 = [total,current](4) + 数据，必须 ≤ 手环承诺的 slice；
+        // OronBox 的预算是 slice-6（给 L2 通道/操作码留 2 字节），实测快应用
+        // 通道按 slice-4 组包会被静默丢包（表盘 16 通道宽松，看不出来）。
+        val partSize = chunkSize - sliceOverhead
         val totalParts = (payload.size + partSize - 1) / partSize
         onProgress(0, totalParts)
         for (i in 0 until totalParts) {
@@ -2211,9 +2328,205 @@ class XiaomiBandSession(
             if (!sendMassChunk(chunk)) return -1
             onProgress(current, totalParts)
             // 给手环串口一点消化时间，避免连续刷包把对端缓冲打满
-            if (i % 16 == 15) delay(4)
+            if (sliceDelayMs > 0) delay(sliceDelayMs)
+            else if (i % 16 == 15) delay(4)
         }
         return totalParts
+    }
+
+    /**
+     * 安装一个第三方快应用（.rpk 包）：
+     * ThirdpartyApp.PREPARE_INSTALL_APP（type=20 id=1，带包名/版本/大小）→ 手环回 READY →
+     * DataUpload（type=64）分片上传 → 手环自动安装并回 REPORT_INSTALL_RESULT。
+     * 与表盘安装（Watchface.installStart）不同源：prepare 的应答格式和收尾都在 type=20 上。
+     */
+    /** 查手环已装快应用列表（应答走 handleThirdpartyApp 的 THIRDPARTY_GET_LIST 分支）。 */
+    fun queryInstalledXiaoApps() {
+        if (!_authenticated.value) {
+            log("查询快应用列表失败：会话未连接")
+            return
+        }
+        log("查询手环已装快应用列表...")
+        sendCommand(XiaomiCommands.thirdpartyGetInstalledList())
+    }
+
+    fun installXiaoApp(packageName: String, appName: String, versionCode: Long, bytes: ByteArray) {
+        if (!_authenticated.value) {
+            _appInstall.value = XiaomiWatchfaceInstallState(
+                phase = XiaomiWatchfaceInstallPhase.FAILED,
+                name = appName,
+                message = "会话未连接手环",
+            )
+            return
+        }
+        if (pendingWatchfaceUpload != null || pendingIconUpload != null || pendingAppUpload != null) {
+            _appInstall.value = XiaomiWatchfaceInstallState(
+                phase = XiaomiWatchfaceInstallPhase.FAILED,
+                name = appName,
+                message = "有别的传输正在进行，等它结束再试",
+            )
+            return
+        }
+        val md5 = MessageDigest.getInstance("MD5").digest(bytes)
+        pendingAppUpload = PendingWatchfaceUpload(packageName, appName, bytes, md5)
+        _appInstall.value = XiaomiWatchfaceInstallState(
+            phase = XiaomiWatchfaceInstallPhase.PREPARING,
+            name = appName,
+            message = "正在请求手环开始安装…",
+        )
+        if (!sendCommand(XiaomiCommands.thirdpartyPrepareInstall(packageName, versionCode, bytes.size))) {
+            failPendingApp("安装请求发送失败")
+            return
+        }
+        log("请求安装快应用「$appName」($packageName v$versionCode, ${bytes.size} 字节)")
+    }
+
+    /** ThirdpartyApp（type=20）：快应用安装的 prepare 应答与安装结果。 */
+    private fun handleThirdpartyApp(pb: PbReader) {
+        val subtype = pb.int(2)
+        val tpa = pb.message(22)
+        when (subtype) {
+            XiaomiCommands.THIRDPARTY_GET_LIST -> {
+                val apps = tpa?.message(1)?.messages(1).orEmpty()
+                if (apps.isEmpty()) {
+                    Log.i(TAG_DEBUG_APP, "手环上没有已装快应用（或列表为空）")
+                }
+                apps.forEach { app ->
+                    val name = app.string(5) ?: "?"
+                    val pkg = app.string(1) ?: "?"
+                    val ver = app.int(3)
+                    val canRemove = app.bool(4)
+                    Log.i(TAG_DEBUG_APP, "手环快应用：$name（$pkg v$ver，可卸载=$canRemove）")
+                }
+                log("读取到手环快应用 ${apps.size} 个")
+            }
+
+            XiaomiCommands.THIRDPARTY_PREPARE_INSTALL -> {
+                val pending = pendingAppUpload
+                if (pending == null) {
+                    log("收到快应用安装应答但没有待安装文件")
+                    return
+                }
+                val status = tpa?.message(3)?.int(1) ?: -1
+                if (status != 0) {
+                    failPendingApp("手环拒绝安装（${prepareStatusName(status)}）")
+                    return
+                }
+                log("快应用安装已获准，开始上传 ${pending.bytes.size} 字节")
+                if (!sendCommand(
+                        XiaomiCommands.dataUploadRequest(
+                            XiaomiCommands.UPLOAD_TYPE_THIRD_PARTY_APP,
+                            pending.md5,
+                            pending.bytes.size,
+                        ),
+                    )
+                ) {
+                    failPendingApp("数据上传请求发送失败")
+                }
+            }
+
+            XiaomiCommands.THIRDPARTY_REPORT_RESULT -> {
+                val code = tpa?.message(4)?.int(1) ?: -1
+                val name = pendingAppUpload?.name ?: "快应用"
+                appResultTimeoutJob?.cancel()
+                appResultTimeoutJob = null
+                pendingAppUpload = null
+                if (code == 0) {
+                    _appInstall.value = XiaomiWatchfaceInstallState(
+                        phase = XiaomiWatchfaceInstallPhase.DONE,
+                        percent = 100,
+                        name = name,
+                        message = "快应用「$name」已安装到手环",
+                    )
+                    log("快应用「$name」安装成功")
+                } else {
+                    _appInstall.value = XiaomiWatchfaceInstallState(
+                        phase = XiaomiWatchfaceInstallPhase.FAILED,
+                        name = name,
+                        message = "手环返回安装失败（code=$code）",
+                    )
+                    log("快应用安装失败：code=$code")
+                }
+            }
+
+            else -> log("未处理的快应用命令 subtype=$subtype")
+        }
+    }
+
+    /** AppInstaller.Response.prepare_status 的可读名（枚举对照 wear_thirdparty_app.proto）。 */
+    private fun prepareStatusName(status: Int): String = when (status) {
+        1 -> "忙（BUSY）"
+        2 -> "重复安装（DUPLICATED）"
+        3 -> "存储不足（LOW_STORAGE）"
+        4 -> "电量不足（LOW_BATTERY）"
+        5 -> "不允许降级（DOWNGRADE）"
+        6 -> "不支持此操作（OP_NOT_SUPPORT）"
+        7 -> "超过数量上限（EXCEED_QUANTITY_LIMIT，8 Pro 上限 20 个快应用）"
+        else -> "status=$status"
+    }
+
+    private fun startAppUpload(pending: PendingWatchfaceUpload, chunkSize: Int) {
+        uploadJob?.cancel()
+        uploadJob = scope.launch(Dispatchers.IO) {
+            try {
+                val totalParts = uploadChunks(
+                    XiaomiCommands.UPLOAD_TYPE_THIRD_PARTY_APP,
+                    pending,
+                    chunkSize,
+                    isCancelled = { pendingAppUpload == null },
+                    onProgress = { current, total ->
+                        val pct = if (total > 0) (current * 100) / total else 0
+                        _appInstall.value = XiaomiWatchfaceInstallState(
+                            phase = XiaomiWatchfaceInstallPhase.UPLOADING,
+                            percent = pct,
+                            name = pending.name,
+                            message = "正在上传 $current/$total 片（$pct%）",
+                        )
+                    },
+                )
+                if (totalParts == null) return@launch
+                if (totalParts < 0) {
+                    failPendingApp("发送分片失败")
+                    return@launch
+                }
+                _appInstall.value = XiaomiWatchfaceInstallState(
+                    phase = XiaomiWatchfaceInstallPhase.APPLYING,
+                    percent = 100,
+                    name = pending.name,
+                    message = "上传完成，手环安装中…",
+                )
+                log("快应用「${pending.name}」上传完成（${pending.bytes.size} 字节），等手环回安装结果")
+                // 仪表：等 5 秒让最后的 ACK 到齐，看手环到底确认了多少包
+                delay(5_000)
+                log(
+                    "ACK 仪表：已发 $sentSeqCount 个 V2 包，手环确认 " +
+                        synchronized(ackedSeqs) { ackedSeqs.size } + " 个",
+                )
+                // 手环装完会主动回 REPORT_INSTALL_RESULT；60 秒没回就按超时失败处理
+                appResultTimeoutJob = scope.launch {
+                    delay(60_000)
+                    if (pendingAppUpload != null) {
+                        failPendingApp("手环 60 秒内没有回安装结果 —— 去手环应用列表确认一下是否实际装上了")
+                    }
+                }
+            } catch (e: Exception) {
+                failPendingApp("安装快应用失败：${e.message}")
+            }
+        }
+    }
+
+    private fun failPendingApp(message: String) {
+        if (pendingAppUpload == null) return
+        pendingAppUpload = null
+        appResultTimeoutJob?.cancel()
+        appResultTimeoutJob = null
+        if (uploadJob?.isActive == true) uploadJob?.cancel()
+        uploadJob = null
+        _appInstall.value = XiaomiWatchfaceInstallState(
+            phase = XiaomiWatchfaceInstallPhase.FAILED,
+            message = message,
+        )
+        log("快应用安装失败：$message")
     }
 
     private fun startWatchfaceUpload(pending: PendingWatchfaceUpload, chunkSize: Int) {

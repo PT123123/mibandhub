@@ -1,0 +1,68 @@
+[
+  {
+    "id": "167210061",
+    "name": "Accelerometer",
+    "author": "m0tral",
+    "source": "https://github.com/m0tral/MiWatchLuaWatchfaces（小米官方 Lua 示例，EasyFace 打包）",
+    "license": "未声明（小米官方示例）",
+    "file": "accelerometer.bin",
+    "preview": "accelerometer.preview.png",
+    "sizeBytes": 99124,
+    "note": "加速计驱动的互动示例；原 id 167210065 已补丁成唯一 id 防覆盖"
+  },
+  {
+    "id": "167210062",
+    "name": "Analog Time",
+    "author": "m0tral",
+    "source": "https://github.com/m0tral/MiWatchLuaWatchfaces（小米官方 Lua 示例，EasyFace 打包）",
+    "license": "未声明（小米官方示例）",
+    "file": "analog-time.bin",
+    "preview": "analog-time.preview.png",
+    "sizeBytes": 596212,
+    "note": "模拟表盘，秒针步进；id 已补丁"
+  },
+  {
+    "id": "167210063",
+    "name": "Analog Time Anim",
+    "author": "m0tral",
+    "source": "https://github.com/m0tral/MiWatchLuaWatchfaces（小米官方 Lua 示例，EasyFace 打包）",
+    "license": "未声明（小米官方示例）",
+    "file": "analog-time-anim.bin",
+    "preview": "analog-time-anim.preview.png",
+    "sizeBytes": 597856,
+    "note": "模拟表盘，秒针平滑动画；id 已补丁"
+  },
+  {
+    "id": "167210064",
+    "name": "Diffusion",
+    "author": "m0tral",
+    "source": "https://github.com/m0tral/MiWatchLuaWatchfaces（小米官方 Lua 示例，EasyFace 打包）",
+    "license": "未声明（小米官方示例）",
+    "file": "diffusion.bin",
+    "preview": "diffusion.preview.png",
+    "sizeBytes": 270716,
+    "note": "红米 Watch 4 官方表盘的移植；id 已补丁"
+  },
+  {
+    "id": "167210066",
+    "name": "Digital Time",
+    "author": "m0tral",
+    "source": "https://github.com/m0tral/MiWatchLuaWatchfaces（小米官方 Lua 示例，EasyFace 打包）",
+    "license": "未声明（小米官方示例）",
+    "file": "digital-time.bin",
+    "preview": "digital-time.preview.png",
+    "sizeBytes": 233236,
+    "note": "数字时间示例；id 已补丁"
+  },
+  {
+    "id": "979825266001",
+    "name": "莫妮卡",
+    "author": "sf-yuzifu",
+    "source": "https://github.com/sf-yuzifu/Monika v1.2.0（release 产物，未改动）",
+    "license": "GPL-3.0",
+    "file": "monika-band8pro.bin",
+    "preview": "monika-band8pro.preview.png",
+    "sizeBytes": 2260164,
+    "note": "互动剧情表盘（点击可对话）；自带 AOD 槽。注意包体较大（2.2 MB），手环存储紧张时可能装不下"
+  }
+]

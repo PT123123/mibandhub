@@ -51,6 +51,7 @@ import com.mibandhub.app.ui.device.DeviceXiaomiHealthPage
 import com.mibandhub.app.ui.device.DeviceXiaomiMediaPage
 import com.mibandhub.app.ui.device.DeviceXiaomiMenuPage
 import com.mibandhub.app.ui.device.DeviceXiaomiReminderPage
+import com.mibandhub.app.ui.device.DeviceXiaomiWidgetPage
 import com.mibandhub.app.ui.device.XiaomiWatchFaceScreen
 import com.mibandhub.app.ui.device.PairingScreen
 import com.mibandhub.app.ui.heart.HeartRateScreen
@@ -291,6 +292,7 @@ fun AppRoot(initialRoute: String? = null, externalRoute: String? = null) {
             composable(DeviceRoutes.XIAOMI_HEALTH) { DeviceXiaomiHealthPage(deviceVm) { nav.popBackStack() } }
             composable(DeviceRoutes.XIAOMI_MEDIA) { DeviceXiaomiMediaPage(deviceVm) { nav.popBackStack() } }
             composable(DeviceRoutes.XIAOMI_MENU) { DeviceXiaomiMenuPage(deviceVm) { nav.popBackStack() } }
+            composable(DeviceRoutes.XIAOMI_WIDGET) { DeviceXiaomiWidgetPage(deviceVm) { nav.popBackStack() } }
             // 配对表单不是独立 tab，从配对子页面推上来；存完就 pop 回去。
             composable(DeviceRoutes.PAIRING_FORM) {
                 PairingScreen(deviceVm, onDone = { nav.popBackStack() })

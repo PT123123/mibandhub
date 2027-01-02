@@ -17,8 +17,8 @@ enum class DeviceKind(
     /** 是否走华米 BLE 协议（手环 5 那套设置 / 表盘 / 睡眠借槽）。 */
     val isHuami: Boolean,
 ) {
-    MI_BAND_5("小米手环 5", "小米手环5", supportsWatchFace = true, isHuami = true),
-    MI_BAND_8_PRO("小米手环 8 Pro", "小米手环8 Pro", supportsWatchFace = false, isHuami = false);
+    MI_BAND_5("小米手环 5", "小米手环 5", supportsWatchFace = true, isHuami = true),
+    MI_BAND_8_PRO("小米手环 8 Pro", "小米手环 8 Pro", supportsWatchFace = false, isHuami = false);
 
     companion object {
         /** 老版本没存过型号，一律按手环 5 算（那时候只支持它）。 */

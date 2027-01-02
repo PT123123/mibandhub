@@ -17,6 +17,7 @@ object XiaomiCommands {
     const val TYPE_CALENDAR = 12
     const val TYPE_SCHEDULE = 17
     const val TYPE_MUSIC = 18
+    const val TYPE_THIRDPARTY_APP = 20
     const val TYPE_DATA_UPLOAD = 22
 
     // ---- Auth（type 1）----
@@ -40,6 +41,9 @@ object XiaomiCommands {
     const val SYS_DISPLAY_ITEMS_SET = 30
     const val SYS_GET_APP_LAYOUT = 31
     const val SYS_SET_APP_LAYOUT = 41
+    const val SYS_GET_WIDGET_GROUP_LIST = 51
+    const val SYS_SET_WIDGET_GROUP_LIST = 52
+    const val SYS_GET_SUPPORT_WIDGET_LIST = 53
     const val SYS_GET_STORAGE_INFO = 62
     const val SYS_DEVICE_STATE_GET = 78
     const val SYS_DEVICE_STATE = 79
@@ -104,6 +108,11 @@ object XiaomiCommands {
     const val WF_DELETE = 2
     const val WF_INSTALL = 4
 
+    // ---- ThirdpartyApp（type 20，第三方快应用）----
+    const val THIRDPARTY_GET_LIST = 0
+    const val THIRDPARTY_PREPARE_INSTALL = 1
+    const val THIRDPARTY_REPORT_RESULT = 2
+
     // ---- Calendar（type 12）----
     const val CALENDAR_SET = 1
 
@@ -111,6 +120,7 @@ object XiaomiCommands {
     const val UPLOAD_START = 0
     const val UPLOAD_TYPE_WATCHFACE = 16
     const val UPLOAD_TYPE_NOTIFICATION_ICON = 50
+    const val UPLOAD_TYPE_THIRD_PARTY_APP = 64
 
     private fun cmd(type: Int, subtype: Int, body: PbWriter.() -> Unit = {}): ByteArray {
         val w = PbWriter().uint(1, type.toLong()).uint(2, subtype.toLong())
@@ -280,6 +290,20 @@ object XiaomiCommands {
     }
 
     fun systemGetAppLayout(): ByteArray = systemGet(SYS_GET_APP_LAYOUT)
+
+    /**
+     * 表盘小组件组（System.widget_group_list = 28）：GET_WIDGET_GROUP_LIST=51 / SET=52。
+     * 手环上的 4 张「卡片」（天气+运动、心率+血氧+睡眠、支付+音乐、小爱）就存在这里。
+     */
+    fun systemGetWidgetGroups(): ByteArray = systemGet(SYS_GET_WIDGET_GROUP_LIST)
+
+    fun systemSetWidgetGroups(list: XiaomiWidgetGroupList): ByteArray =
+        cmd(TYPE_SYSTEM, SYS_SET_WIDGET_GROUP_LIST) {
+            message(4, PbWriter().message(28, list.toPb()))
+        }
+
+    /** 手环支持的小组件清单（GET_SUPPORT_WIDGET_LIST=53 → System.widget_v2_list = 29）。 */
+    fun systemGetSupportWidgets(): ByteArray = systemGet(SYS_GET_SUPPORT_WIDGET_LIST)
 
     fun systemGetStorageInfo(): ByteArray = systemGet(SYS_GET_STORAGE_INFO)
 
@@ -763,4 +787,33 @@ object XiaomiCommands {
                 ),
             )
         }
+
+    /**
+     * 快应用安装准备：ThirdpartyApp（type=20）id=1 PREPARE_INSTALL_APP，
+     * payload field 22 = thirdparty_app → ThirdpartyApp.install_request(2) =
+     * AppInstaller.Request{package_name=1, version_code=2, package_size=3}。
+     * 手环回同 id 的 install_response(3){prepare_status=1}，READY(0) 才能继续上传。
+     * （协议对照 OronBox protos/xiaomi/wear_thirdparty_app.proto，与 Gadgetbridge 同源）
+     */
+    fun thirdpartyPrepareInstall(packageName: String, versionCode: Long, size: Int): ByteArray =
+        cmd(TYPE_THIRDPARTY_APP, THIRDPARTY_PREPARE_INSTALL) {
+            message(
+                22,
+                PbWriter().message(
+                    2,
+                    PbWriter()
+                        .string(1, packageName)
+                        .uint(2, versionCode)
+                        .uint(3, size.toLong()),
+                ),
+            )
+        }
+
+    /**
+     * 查已装快应用列表：ThirdpartyApp（type=20）id=0 GET_INSTALLED_LIST，
+     * 手环回同 id 的 app_item_list(1){repeated AppItem{package_name=1,
+     * fingerprint=2, version_code=3, can_remove=4, app_name=5}}。
+     */
+    fun thirdpartyGetInstalledList(): ByteArray =
+        cmd(TYPE_THIRDPARTY_APP, THIRDPARTY_GET_LIST) {}
 }

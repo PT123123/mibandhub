@@ -1073,6 +1073,8 @@ fun DevicePairPage(vm: DeviceViewModel, onPair: () -> Unit, onBack: () -> Unit) 
     val authKey by vm.authKey.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val confirm = rememberConfirm()
+    // 正在改名的设备（null = 没在改名）
+    var renaming by remember { mutableStateOf<PairedDevice?>(null) }
 
     SubPage("设备管理", onBack) {
         SectionCard(title = "我的设备", accent = PulseRed) {
@@ -1110,6 +1112,9 @@ fun DevicePairPage(vm: DeviceViewModel, onPair: () -> Unit, onBack: () -> Unit) 
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    TextButton(onClick = { renaming = device }) {
+                        Text("改名", color = StepBlue)
                     }
                     if (!isActive) {
                         TextButton(onClick = { vm.switchDevice(device.mac) }) {
@@ -1172,6 +1177,43 @@ fun DevicePairPage(vm: DeviceViewModel, onPair: () -> Unit, onBack: () -> Unit) 
                 )
             }
         }
+    }
+
+    // 改名弹窗：名称随便起；下面给一个「用默认名」一键填（免得手敲）。
+    renaming?.let { device ->
+        var text by remember(device.mac) { mutableStateOf(device.name) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("给「${device.name}」改名") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it.take(24) },
+                        label = { Text("名称") },
+                        placeholder = { Text(device.kind.defaultName) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { text = device.kind.defaultName },
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text("用默认名「${device.kind.defaultName}」")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.renameDevice(device.mac, text)
+                    renaming = null
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renaming = null }) { Text("取消") }
+            },
+        )
     }
 
     ConfirmHost(confirm)

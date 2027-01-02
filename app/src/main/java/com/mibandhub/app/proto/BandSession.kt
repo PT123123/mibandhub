@@ -9,6 +9,7 @@ import com.mibandhub.app.proto.xiaomi.XiaomiBandSession
 import com.mibandhub.app.proto.xiaomi.XiaomiDisplayItem
 import com.mibandhub.app.proto.xiaomi.XiaomiMediaState
 import com.mibandhub.app.proto.xiaomi.XiaomiReminder
+import com.mibandhub.app.proto.xiaomi.XiaomiWidgetGroup
 import com.mibandhub.app.proto.xiaomi.XiaomiStorageInfo
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceFile
 import com.mibandhub.app.proto.xiaomi.XiaomiWatchfaceInstallState
@@ -83,6 +84,10 @@ class BandSession(
     private val _xiaomiWatchfaceInstall = MutableStateFlow(XiaomiWatchfaceInstallState())
     val xiaomiWatchfaceInstall: StateFlow<XiaomiWatchfaceInstallState> = _xiaomiWatchfaceInstall
 
+    /** 快应用（.rpk）安装进度，镜像小米会话层同名状态。 */
+    private val _xiaomiAppInstall = MutableStateFlow(XiaomiWatchfaceInstallState())
+    val xiaomiAppInstall: StateFlow<XiaomiWatchfaceInstallState> = _xiaomiAppInstall
+
     private val _xiaoStorageInfo = MutableStateFlow<XiaomiStorageInfo?>(null)
     val xiaoStorageInfo: StateFlow<XiaomiStorageInfo?> = _xiaoStorageInfo
 
@@ -97,6 +102,9 @@ class BandSession(
 
     private val _xiaoDndModeBased = MutableStateFlow(false)
     val xiaoDndModeBased: StateFlow<Boolean> = _xiaoDndModeBased
+
+    private val _xiaoWidgetSupported = MutableStateFlow(false)
+    val xiaoWidgetSupported: StateFlow<Boolean> = _xiaoWidgetSupported
 
     /**
      * 用户主动断开的意图标记 —— 自动重连看到它就让位。
@@ -150,11 +158,13 @@ class BandSession(
             x.findWatchActive.mirrorTo(_findWatchActive)
             x.mediaState.mirrorTo(_mediaState)
             x.watchfaceInstall.mirrorTo(_xiaomiWatchfaceInstall)
+            x.xiaomiAppInstall.mirrorTo(_xiaomiAppInstall)
             x.storageInfo.mirrorTo(_xiaoStorageInfo)
             x.wristSupported.mirrorTo(_xiaoWristSupported)
             x.worldClockSupported.mirrorTo(_xiaoWorldClockSupported)
             x.dndSupported.mirrorTo(_xiaoDndSupported)
             x.dndModeBased.mirrorTo(_xiaoDndModeBased)
+            x.widgetSupported.mirrorTo(_xiaoWidgetSupported)
             x.onCallQuickReply = callQuickReplyHandler
         } else {
             huami.connectionState.mirrorTo(_connectionState)
@@ -168,11 +178,13 @@ class BandSession(
             _findWatchActive.value = false
             _mediaState.value = null
             _xiaomiWatchfaceInstall.value = XiaomiWatchfaceInstallState()
+            _xiaomiAppInstall.value = XiaomiWatchfaceInstallState()
             _xiaoStorageInfo.value = null
             _xiaoWristSupported.value = false
             _xiaoWorldClockSupported.value = false
             _xiaoDndSupported.value = false
             _xiaoDndModeBased.value = false
+            _xiaoWidgetSupported.value = false
         }
     }
 
@@ -198,6 +210,7 @@ class BandSession(
         _xiaoWorldClockSupported.value = false
         _xiaoDndSupported.value = false
         _xiaoDndModeBased.value = false
+        _xiaoWidgetSupported.value = false
         bind(kind)
         return kind
     }
@@ -477,6 +490,10 @@ class BandSession(
         if (isXiaomi) xiaomi!!.applyXiaoAppLayout(layout)
     }
 
+    suspend fun applyXiaoWidgetGroup(group: XiaomiWidgetGroup) {
+        if (isXiaomi) xiaomi!!.applyXiaoWidgetGroup(group)
+    }
+
     suspend fun applyXiaoMusicControl(enabled: Boolean) {
         if (isXiaomi) xiaomi!!.applyXiaoMusicControl(enabled)
     }
@@ -499,6 +516,24 @@ class BandSession(
 
     fun installXiaoWatchface(file: XiaomiWatchfaceFile) {
         if (isXiaomi) xiaomi!!.installXiaomiWatchface(file) else log("当前设备不支持小米表盘")
+    }
+
+    /** 安装第三方快应用（.rpk）；手环 5 不支持，直接忽略。 */
+    fun installXiaoApp(packageName: String, appName: String, versionCode: Long, bytes: ByteArray) {
+        if (isXiaomi) {
+            xiaomi!!.installXiaoApp(packageName, appName, versionCode, bytes)
+        } else {
+            log("当前设备不支持快应用安装")
+        }
+    }
+
+    /** 查手环已装快应用列表（调试通道用，结果进 Logcat tag DebugInstall）。 */
+    fun queryInstalledXiaoApps() {
+        if (isXiaomi) {
+            xiaomi!!.queryInstalledXiaoApps()
+        } else {
+            log("当前设备不支持快应用")
+        }
     }
 
     /** 8 Pro 日历同步（type=12 subtype=1）。 */

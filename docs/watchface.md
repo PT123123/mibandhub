@@ -191,6 +191,40 @@ please reduce size! Current size:1848kb.
 - **实现**：`data/MarketRepository.kt`（HttpURLConnection + org.json，零新依赖）、
   `data/WatchfaceLibrary.kt`（内置 + 已下载合并视图）、`ui/market/`（市场页）。
 
+### 5.4 小米手环 8 Pro 内置表盘（2027-01-01）
+
+8 Pro 走的是独立表盘页（路由 `watchface-xiaomi`，`XiaomiWatchFaceScreen`），与手环 5
+的华米表盘页完全分开：容器不同（小米 Vela `5A A5` 头 vs 华米 UIHH 头），协议也不同
+（Gadgetbridge 的 XiaomiWatchfaceService：列表/切换/删除走 Command type=4，安装走
+installStart + 数据通道 DataUpload type=22）。
+
+8 Pro 表盘页的能力：
+
+- **手环上的表盘**：读取列表 / 切换当前 / 删除自定义表盘；预览图可由用户从相册手动指定。
+- **内置表盘**：随 APK 打包在 `app/src/main/assets/watchfaces8pro/`（清单
+  `manifest.json`，格式与手环 5 的 §5.1 同构），界面点「安装到手环」直接走
+  与选文件安装同一条链路（`XiaomiWatchfaceFile.parse` 校验 → `installXiaoWatchface`）。
+- **本地导入**：选任意小米表盘 .bin 安装，装完的预览图按表盘 id 存进 PreviewStore。
+
+内置表盘收录（来源与授权原样展示在界面上）：
+
+| id | 名字 | 作者 | 授权 | 来源 |
+|---|---|---|---|---|
+| `167210061` | Accelerometer | m0tral | 未声明（小米官方示例） | m0tral/MiWatchLuaWatchfaces，EasyFace 打包，id 已补丁 |
+| `167210062` | Analog Time | m0tral | 未声明（小米官方示例） | 同上，id 已补丁 |
+| `167210063` | Analog Time Anim | m0tral | 未声明（小米官方示例） | 同上，id 已补丁 |
+| `167210064` | Diffusion | m0tral | 未声明（小米官方示例） | 同上，id 已补丁 |
+| `167210066` | Digital Time | m0tral | 未声明（小米官方示例） | 同上，id 已补丁 |
+| `979825266001` | 莫妮卡 | sf-yuzifu | GPL-3.0 | sf-yuzifu/Monika v1.2.0 release，未改动 |
+
+注意：m0tral 那批是小米官方 Lua 示例表盘，仓库未声明开源授权 —— 属「先用着，
+拿不到授权就下架」的处理，与 §5.1 的「宁缺毋滥」纪律相比是放宽的（用户明确要求
+先放一批进来）。
+
+**往里加新表盘**：`tools/watchfaces8pro/prepare_faces.py <目录>` —— 校验 5A A5 头 /
+id / 名字，重复 id 自动补丁成唯一值（小米按 id 管理槽位，同 id 互相覆盖），
+解出内嵌预览图存 PNG，输出 manifest 片段。拷产物进 assets、补清单即可。
+
 ## 6. 后续计划
 
 1. ~~真机复测修正后的流程~~ ✅ 已完成（2026-09-12，见 §2.1）
@@ -203,4 +237,4 @@ please reduce size! Current size:1848kb.
 
 ---
 
-_最后更新：2026-09-12_
+_最后更新：2027-01-01（新增 §5.4 小米手环 8 Pro 内置表盘）_
