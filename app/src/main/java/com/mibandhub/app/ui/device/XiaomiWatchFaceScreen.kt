@@ -91,6 +91,8 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
     val builtInFaces by vm.xiaoBuiltInFaces.collectAsStateWithLifecycle()
     val confirm = rememberConfirm()
     val context = LocalContext.current
+    // 点中的手环表盘（null = 没弹菜单）
+    var menuTarget by remember { mutableStateOf<XiaomiWatchfaceInfo?>(null) }
 
     // 手环列表的所有预览一次性读进来（null = 还在读）：读完才知道哪些走大行、
     // 哪些收进一行三个的小格子。没读完前先按旧行渲染，避免列表闪一下。
@@ -109,16 +111,6 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri -> uri?.let(vm::pickXiaoWatchfaceFile) },
     )
-
-    // 给某个表盘手动选预览图：先记下是哪个表盘，选完图回来再保存
-    var previewTarget by remember { mutableStateOf<String?>(null) }
-    val previewPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent(),
-    ) { uri ->
-        val target = previewTarget
-        if (uri != null && target != null) vm.setXiaoWatchfacePreview(target, uri)
-        previewTarget = null
-    }
 
     LaunchedEffect(Unit) {
         vm.clearSettingsStatus()
@@ -179,7 +171,7 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
 
         Spacer(Modifier.height(12.dp))
 
-        // ---- 手环上的表盘 ----
+        // ---- 手环上的表盘：统一三列网格，点表盘弹菜单（设为当前 / 删除）----
         SectionCard(title = "手环上的表盘", accent = StepBlue) {
             if (watchfaces.isEmpty()) {
                 Text(
@@ -189,84 +181,28 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
                 )
             } else {
                 Text(
-                    "当前表盘：${watchfaces.firstOrNull { it.active }?.name ?: "未知"}",
+                    "当前表盘：${watchfaces.firstOrNull { it.active }?.name ?: "未知"} · 共 ${watchfaces.size} 张。点任意表盘点一下弹出操作菜单。",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
-                    "手环不提供内置表盘的预览图（小米云表盘接口要账号）；选过/安装过的 .bin 会自带预览，" +
-                        "内置表盘可以点「设预览图」从相册选一张图当缩略图。" +
-                        "没有预览的收进下方小格子（一行三个，点一下出菜单），不再占大行。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 Spacer(Modifier.height(10.dp))
-                // 读完预览再拆：有预览的保住大行（图看得清），没预览的收小格子；
-                // 还在读时先全按大行画，避免列表闪一下。
                 val loaded = previewMap
-                val withPreview = if (loaded == null) watchfaces else watchfaces.filter { loaded[it.id] != null }
-                val withoutPreview = if (loaded == null) emptyList() else watchfaces.filter { loaded[it.id] == null }
-
-                withPreview.forEachIndexed { index, info ->
-                    WatchfaceRow(
-                        info = info,
-                        preview = loaded?.get(info.id),
-                        enabled = connected && !busy,
-                        onSelect = { vm.setXiaoWatchface(info) },
-                        onSetPreview = {
-                            previewTarget = info.id
-                            previewPicker.launch("image/*")
-                        },
-                        onDelete = {
-                            confirm.ask(
-                                title = "删除表盘「${info.name}」？",
-                                message = "会从手环上删掉这个表盘；当前正在使用的表盘不能删。",
-                                confirmLabel = "删除",
-                                accent = PulseRed,
-                            ) { vm.deleteXiaoWatchface(info) }
-                        },
-                    )
-                    if (index != withPreview.lastIndex || withoutPreview.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-
-                if (withoutPreview.isNotEmpty()) {
-                    if (withPreview.isNotEmpty()) {
-                        Text(
-                            "无预览 · 点一下出菜单",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    withoutPreview.chunked(3).forEach { rowItems ->
-                        Row(Modifier.fillMaxWidth()) {
-                            rowItems.forEach { info ->
-                                Box(Modifier.weight(1f)) {
-                                    CompactWatchfaceTile(
-                                        info = info,
-                                        enabled = connected && !busy,
-                                        onSelect = { vm.setXiaoWatchface(info) },
-                                        onSetPreview = {
-                                            previewTarget = info.id
-                                            previewPicker.launch("image/*")
-                                        },
-                                        onDelete = {
-                                            confirm.ask(
-                                                title = "删除表盘「${info.name}」？",
-                                                message = "会从手环上删掉这个表盘；当前正在使用的表盘不能删。",
-                                                confirmLabel = "删除",
-                                                accent = PulseRed,
-                                            ) { vm.deleteXiaoWatchface(info) }
-                                        },
-                                    )
-                                }
-                            }
-                            repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                watchfaces.chunked(3).forEach { rowItems ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        rowItems.forEach { info ->
+                            WatchfaceTile(
+                                modifier = Modifier.weight(1f),
+                                info = info,
+                                preview = loaded?.get(info.id),
+                                onClick = { menuTarget = info },
+                            )
                         }
-                        Spacer(Modifier.height(8.dp))
+                        repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
                     }
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }
@@ -576,6 +512,67 @@ fun XiaomiWatchFaceScreen(vm: DeviceViewModel) {
         Spacer(Modifier.height(24.dp))
     }
 
+    // ---- 表盘操作菜单：独立对话框（实底 + 边框），不会和下面的文字混在一起 ----
+    menuTarget?.let { info ->
+        AlertDialog(
+            onDismissRequest = { menuTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .border(
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                    RoundedCornerShape(20.dp),
+                ),
+            title = { Text(info.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    Text(
+                        if (info.active) "当前正在使用的表盘" else if (info.canDelete) "自定义表盘" else "内置表盘",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    if (!info.active) {
+                        Button(
+                            onClick = {
+                                menuTarget = null
+                                vm.setXiaoWatchface(info)
+                            },
+                            enabled = connected && !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("设为当前")
+                        }
+                    }
+                    if (info.canDelete && !info.active) {
+                        if (!info.active) Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                menuTarget = null
+                                confirm.ask(
+                                    title = "删除表盘「${info.name}」？",
+                                    message = "会从手环上删掉这个表盘；当前正在使用的表盘不能删。",
+                                    confirmLabel = "删除",
+                                    accent = PulseRed,
+                                ) { vm.deleteXiaoWatchface(info) }
+                            },
+                            enabled = connected && !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("删除", color = PulseRed)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { menuTarget = null }) { Text("关闭") }
+            },
+        )
+    }
+
     ConfirmHost(confirm)
 }
 
@@ -656,18 +653,15 @@ private fun BuiltInFaceTile(
 }
 
 @Composable
-private fun WatchfaceRow(
+private fun WatchfaceTile(
     info: XiaomiWatchfaceInfo,
     preview: android.graphics.Bitmap?,
-    enabled: Boolean,
-    onSelect: () -> Unit,
-    onSetPreview: () -> Unit,
-    onDelete: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
             .background(
                 if (info.active) Mint.copy(alpha = 0.10f)
                 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -678,15 +672,16 @@ private fun WatchfaceRow(
                     if (info.active) Mint.copy(alpha = 0.5f)
                     else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
                 ),
-                RoundedCornerShape(16.dp),
+                RoundedCornerShape(12.dp),
             )
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .clickable(onClick = onClick)
+            .padding(6.dp),
     ) {
         Box(
             Modifier
-                .size(width = 60.dp, height = 76.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .fillMaxWidth()
+                .aspectRatio(0.7f)
+                .clip(RoundedCornerShape(10.dp))
                 .background(
                     Brush.linearGradient(
                         listOf(
@@ -694,18 +689,12 @@ private fun WatchfaceRow(
                             MaterialTheme.colorScheme.surface,
                         ),
                     ),
-                )
-                .border(
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                    RoundedCornerShape(12.dp),
-                )
-                .clickable(onClick = onSetPreview),
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            val bitmap = preview
-            if (bitmap != null) {
+            if (preview != null) {
                 Image(
-                    bitmap = bitmap.asImageBitmap(),
+                    bitmap = preview.asImageBitmap(),
                     contentDescription = "表盘预览：${info.name}",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -719,7 +708,7 @@ private fun WatchfaceRow(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        info.name.take(6),
+                        info.name.take(4),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -728,144 +717,20 @@ private fun WatchfaceRow(
                 }
             }
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    info.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (info.active) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "当前",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Mint,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Mint.copy(alpha = 0.16f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.height(3.dp))
-            Text(
-                if (info.canDelete) "自定义表盘" else "内置表盘",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = onSetPreview) {
-                    Text(if (preview == null) "设预览图" else "换预览图", color = StepBlue)
-                }
-                if (!info.active) {
-                    TextButton(onClick = onSelect, enabled = enabled) {
-                        Text("设为当前", color = Mint)
-                    }
-                }
-                if (info.canDelete && !info.active) {
-                    TextButton(onClick = onDelete, enabled = enabled) {
-                        Icon(
-                            Icons.Rounded.Delete,
-                            contentDescription = null,
-                            tint = PulseRed,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("删除", color = PulseRed)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * 无预览表盘的小格子（一行三个）：只放名字，点一下弹菜单选动作 ——
- * 「设为当前 / 设预览图 / 删除」都收进菜单，格子本身不直接触发任何动作。
- */
-@Composable
-private fun CompactWatchfaceTile(
-    info: XiaomiWatchfaceInfo,
-    enabled: Boolean,
-    onSelect: () -> Unit,
-    onSetPreview: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(62.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (info.active) Mint.copy(alpha = 0.10f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            )
-            .border(
-                BorderStroke(
-                    1.dp,
-                    if (info.active) Mint.copy(alpha = 0.5f)
-                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                ),
-                RoundedCornerShape(14.dp),
-            )
-            .clickable { menuOpen = true }
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                info.name,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (info.active) Mint else MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
-            if (info.active) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "当前",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Mint,
-                )
-            }
-        }
-
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            if (!info.active) {
-                DropdownMenuItem(
-                    text = { Text("设为当前") },
-                    onClick = {
-                        menuOpen = false
-                        onSelect()
-                    },
-                    enabled = enabled,
-                )
-            }
-            DropdownMenuItem(
-                text = { Text("设预览图") },
-                onClick = {
-                    menuOpen = false
-                    onSetPreview()
-                },
-            )
-            if (info.canDelete && !info.active) {
-                DropdownMenuItem(
-                    text = { Text("删除", color = PulseRed) },
-                    onClick = {
-                        menuOpen = false
-                        onDelete()
-                    },
-                    enabled = enabled,
-                )
-            }
-        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            info.name,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (info.active) Mint else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            if (info.active) "当前" else if (info.canDelete) "自定义" else "内置",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (info.active) Mint else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
