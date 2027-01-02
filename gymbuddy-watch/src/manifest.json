@@ -1,0 +1,33 @@
+{
+  "package": "com.pt123123.gymbuddy",
+  "name": "GymBuddy",
+  "versionName": "1.0.2",
+  "versionCode": 3,
+  "minPlatformVersion": 1200,
+  "icon": "/common/logo.png",
+  "deviceTypeList": ["watch"],
+  "features": [
+    { "name": "system.interconnect" },
+    { "name": "system.fetch" },
+    { "name": "system.storage" },
+    { "name": "system.router" },
+    { "name": "system.vibrator" },
+    { "name": "system.prompt" }
+  ],
+  "permissions": [
+    { "origin": "*" }
+  ],
+  "config": {
+    "logLevel": "log",
+    "designWidth": 336
+  },
+  "router": {
+    "entry": "pages/index",
+    "pages": {
+      "pages/index": { "component": "index" },
+      "pages/workout": { "component": "workout" },
+      "pages/history": { "component": "history" },
+      "pages/settings": { "component": "settings" }
+    }
+  }
+}

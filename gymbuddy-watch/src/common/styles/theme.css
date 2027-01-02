@@ -1,0 +1,406 @@
+/* 手环 8 Pro 深色主题（336×480 基准，AMOLED 黑底）
+
+   注意：Vela 的 <style> 不支持 @import，所以每个页面的样式块里留了一行占位注释，
+   构建前用 `node tools/inline-style.js` 把本文件整段塞进去（占位注释会被替换掉）。
+   改配色只改这里，然后重跑那个脚本。
+*/
+
+.page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  background-color: #0B0F14;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.topbar {
+  height: 44px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 32px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.subtitle {
+  font-size: 21px;
+  color: #7A8794;
+}
+
+.back {
+  font-size: 24px;
+  color: #6FD8C6;
+  padding-right: 12px;
+}
+
+.card {
+  border-radius: 22px;
+  background-color: #151C24;
+  padding: 10px;
+  margin-bottom: 8px;
+  flex-direction: column;
+}
+
+.card-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.label {
+  font-size: 21px;
+  color: #7A8794;
+}
+
+.value-big {
+  font-size: 46px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.value-mid {
+  font-size: 28px;
+  color: #EAF0F6;
+}
+
+.trend-up {
+  color: #F2555A;
+}
+
+.trend-down {
+  color: #33C48D;
+}
+
+.trend-flat {
+  color: #8A93A0;
+}
+
+.chip {
+  border-radius: 14px;
+  padding: 5px 14px;
+  background-color: #1F2833;
+  font-size: 19px;
+  color: #9AA6B2;
+}
+
+.chip-on {
+  color: #0B0F14;
+  background-color: #6FD8C6;
+}
+
+.chip-off {
+  color: #5E6B79;
+  background-color: #141A21;
+}
+
+.divider {
+  height: 1px;
+  background-color: #222C37;
+  margin-top: 7px;
+  margin-bottom: 7px;
+}
+
+.cell {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.cell-center {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.hint {
+  font-size: 19px;
+  color: #5E6B79;
+  text-align: center;
+}
+
+.bar-bg {
+  height: 8px;
+  border-radius: 4px;
+  background-color: #222C37;
+  flex: 1;
+}
+
+.bar-fg {
+  height: 8px;
+  border-radius: 4px;
+  background-color: #6FD8C6;
+}
+
+.spark {
+  height: 40px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.spark-bar {
+  width: 5px;
+  margin-right: 3px;
+  border-radius: 1px;
+  background-color: #33546C;
+}
+
+/* 24 小时碎片分布 */
+.hours {
+  height: 59px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.hour-col {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hour-bar {
+  width: 9px;
+  border-radius: 3px;
+  background-color: #33546C;
+}
+
+.hour-bar-hot {
+  background-color: #6FD8C6;
+}
+
+.axis {
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 3px;
+}
+
+.axis-text {
+  font-size: 18px;
+  color: #4C5866;
+}
+
+/* 待接入的组件行 */
+.row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.row-main {
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+}
+
+.row-title {
+  font-size: 24px;
+  color: #C8D3DE;
+}
+
+.row-desc {
+  font-size: 18px;
+  color: #5E6B79;
+  margin-top: 2px;
+}
+
+.btn {
+  height: 52px;
+  border-radius: 18px;
+  background-color: #1F2833;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-text {
+  font-size: 22px;
+  color: #9AA6B2;
+}
+
+.btn-primary {
+  background-color: #1B3A36;
+}
+
+/* Vela 不支持后代选择器，强调文字单独给一个 class */
+.btn-text-strong {
+  font-size: 22px;
+  color: #6FD8C6;
+}
+
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background-color: #33C48D;
+  margin-right: 6px;
+}
+
+.status-dot-off {
+  background-color: #5E6B79;
+}
+
+/* ===== GymBuddy 专用 ===== */
+
+.big-num {
+  font-size: 58px;
+  line-height: 62px;
+  color: #F2F7FC;
+  font-weight: bold;
+  text-align: center;
+}
+
+.mid-num {
+  font-size: 32px;
+  color: #F2F7FC;
+  font-weight: bold;
+}
+
+.step-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.step-btn {
+  width: 64px;
+  height: 50px;
+  border-radius: 16px;
+  background-color: #1F2833;
+  align-items: center;
+  justify-content: center;
+}
+
+.step-btn-accent {
+  background-color: #1B3A36;
+}
+
+.step-text {
+  font-size: 26px;
+  color: #6FD8C6;
+}
+
+.step-center {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.part-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.part-chip {
+  flex: 1;
+  height: 38px;
+  margin-right: 6px;
+  border-radius: 13px;
+  background-color: #1A222C;
+  align-items: center;
+  justify-content: center;
+}
+
+.part-chip-on {
+  background-color: #6FD8C6;
+}
+
+.part-text {
+  font-size: 20px;
+  color: #9AA6B2;
+}
+
+.part-text-on {
+  font-size: 20px;
+  color: #0B0F14;
+  font-weight: bold;
+}
+
+.btn-record {
+  height: 62px;
+  border-radius: 20px;
+  background-color: #6FD8C6;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.btn-record-text {
+  font-size: 28px;
+  color: #0B0F14;
+  font-weight: bold;
+}
+
+.action-item {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.action-name {
+  font-size: 22px;
+  color: #EAF0F6;
+  flex: 1;
+}
+
+.action-meta {
+  font-size: 19px;
+  color: #7A8794;
+}
+
+.action-on {
+  color: #6FD8C6;
+}
+
+.rest-banner {
+  border-radius: 19px;
+  background-color: #1B3A36;
+  padding: 11px;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 9px;
+}
+
+.rest-title {
+  font-size: 21px;
+  color: #8ED9CB;
+}
+
+.rest-num {
+  font-size: 58px;
+  line-height: 64px;
+  color: #6FD8C6;
+  font-weight: bold;
+}
+
+.pending-tag {
+  font-size: 18px;
+  color: #F5B95B;
+}
+
+.input-box {
+  height: 48px;
+  border-radius: 13px;
+  background-color: #1F2833;
+  padding-left: 11px;
+  padding-right: 11px;
+  font-size: 21px;
+  color: #EAF0F6;
+}
+
+/* 历史页列表区：占满剩余高度，底部按钮不被挤出 */
+.scroll-area {
+  flex: 1;
+}

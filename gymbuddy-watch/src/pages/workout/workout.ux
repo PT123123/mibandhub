@@ -1,0 +1,667 @@
+<template>
+  <div class="page">
+    <div class="topbar">
+      <div class="card-row">
+        <div class="{{connected ? 'status-dot' : 'status-dot status-dot-off'}}"></div>
+        <text class="subtitle">本场 {{sessionSets}} 组 · {{sessionVolume}} kg</text>
+      </div>
+      <text class="back" onclick="goBack">返回</text>
+    </div>
+
+    <div class="rest-banner" if="{{resting}}">
+      <text class="rest-title">休息 · 下一组 {{action}}</text>
+      <text class="rest-num">{{restLeftText}}</text>
+      <div class="btn" style="width: 172px; height: 46px;" onclick="skipRest">
+        <text class="btn-text-strong">跳过休息</text>
+      </div>
+    </div>
+
+    <div class="card" if="{{!resting}}">
+      <div class="card-row">
+        <text class="label">动作 · {{choiceIndex + 1}}/{{choices.length}}</text>
+        <text class="chip" onclick="prevAction">‹</text>
+      </div>
+      <div class="card-row" style="margin-top: 2px;">
+        <text class="value-mid" style="flex: 1;">{{action}}</text>
+        <text class="back" onclick="nextAction">›</text>
+      </div>
+      <div class="part-row">
+        <div class="{{selectedPart === '胸' ? 'part-chip part-chip-on' : 'part-chip'}}" onclick="partChe">
+          <text class="{{selectedPart === '胸' ? 'part-text-on' : 'part-text'}}">胸</text>
+        </div>
+        <div class="{{selectedPart === '背' ? 'part-chip part-chip-on' : 'part-chip'}}" onclick="partBei">
+          <text class="{{selectedPart === '背' ? 'part-text-on' : 'part-text'}}">背</text>
+        </div>
+        <div class="{{selectedPart === '腿' ? 'part-chip part-chip-on' : 'part-chip'}}" onclick="partTui">
+          <text class="{{selectedPart === '腿' ? 'part-text-on' : 'part-text'}}">腿</text>
+        </div>
+        <div class="{{selectedPart === '肩' ? 'part-chip part-chip-on' : 'part-chip'}}" onclick="partJian">
+          <text class="{{selectedPart === '肩' ? 'part-text-on' : 'part-text'}}">肩</text>
+        </div>
+        <div class="{{selectedPart === '腹' ? 'part-chip part-chip-on' : 'part-chip'}}" onclick="partFu">
+          <text class="{{selectedPart === '腹' ? 'part-text-on' : 'part-text'}}">腹</text>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" if="{{!resting}}">
+      <text class="label">重量 (kg)</text>
+      <text class="big-num">{{weight}}</text>
+      <div class="step-row">
+        <div class="step-btn" onclick="wMinus25"><text class="step-text">-2.5</text></div>
+        <div class="step-btn" onclick="wMinus5"><text class="step-text">-0.5</text></div>
+        <div class="step-btn" onclick="wPlus5"><text class="step-text">+0.5</text></div>
+        <div class="step-btn step-btn-accent" onclick="wPlus25"><text class="step-text">+2.5</text></div>
+      </div>
+    </div>
+
+    <div class="card" if="{{!resting}}">
+      <div class="card-row">
+        <text class="label">次数</text>
+        <text class="chip" onclick="cycleRest">休息 {{restSec}} 秒</text>
+      </div>
+      <div class="step-row">
+        <div class="step-btn" onclick="rMinus"><text class="step-text">-</text></div>
+        <div class="step-center"><text class="mid-num">{{reps}}</text></div>
+        <div class="step-btn step-btn-accent" onclick="rPlus"><text class="step-text">+</text></div>
+      </div>
+    </div>
+
+    <div class="btn-record" onclick="record">
+      <text class="btn-record-text">{{resting ? '提前记下一组' : '记一组'}}</text>
+    </div>
+    <text class="hint" style="margin-top: 4px;">{{hintText}}</text>
+  </div>
+</template>
+
+<script>
+import hub from '../../common/scripts/hub'
+import router from '@system.router'
+import vibrator from '@system.vibrator'
+
+var DEFAULT_CHOICES = [
+  { action: '杠铃卧推', part: '胸', weight: '40', reps: '10', rest: 90 },
+  { action: '深蹲', part: '腿', weight: '60', reps: '10', rest: 120 },
+  { action: '高位下拉', part: '背', weight: '40', reps: '12', rest: 90 },
+  { action: '哑铃推举', part: '肩', weight: '15', reps: '12', rest: 90 },
+  { action: '卷腹', part: '腹', weight: '', reps: '20', rest: 60 }
+]
+
+var REST_STEPS = [60, 90, 120, 180]
+
+function num(v, fallback) {
+  var n = Number(v)
+  return isNaN(n) ? fallback : n
+}
+
+export default {
+  private: {
+    connected: false,
+    choices: DEFAULT_CHOICES,
+    choiceIndex: 0,
+    action: '杠铃卧推',
+    selectedPart: '胸',
+    weight: 40,
+    reps: 10,
+    restSec: 90,
+    resting: false,
+    restLeftText: '01:30',
+    sessionSets: 0,
+    sessionVolume: 0,
+    hintText: '',
+    restTimer: null,
+    restEndsAt: 0,
+    unsub: null
+  },
+
+  onInit() {
+    var that = this
+    this.unsub = hub.subscribe(function (s) { that.onState(s) })
+    this.loadChoices()
+    hub.sync().catch(function () {})
+    hub.flush()
+  },
+
+  onShow() {
+    var that = this
+    hub.sync().then(function () {
+      if (that.sessionSets === 0 && !that.resting) that.loadChoices()
+    }).catch(function () {})
+    hub.flush()
+  },
+
+  onHide() {
+    this.stopTimer()
+  },
+
+  onDestroy() {
+    this.stopTimer()
+    if (this.unsub) this.unsub()
+  },
+
+  onState(s) {
+    this.connected = !!s.connected
+    this.hintText = (s.queue && s.queue.length)
+      ? (s.queue.length + ' 组待同步')
+      : (s.connected ? '记组后自动同步到 gymbuddy' : '离线可继续记，连上后自动补传')
+  },
+
+  loadChoices() {
+    var snap = hub.getState().snapshot || {}
+    var list = snap.choices
+    if (!Array.isArray(list) || !list.length) list = DEFAULT_CHOICES
+    this.choices = list
+    var idx = 0
+    var d = snap.defaults
+    if (d && d.action) {
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].action === d.action) { idx = i; break }
+      }
+    }
+    this.pick(idx, !!d)
+  },
+
+  pick(idx, fromDefaults) {
+    if (idx < 0) idx = this.choices.length - 1
+    if (idx >= this.choices.length) idx = 0
+    this.choiceIndex = idx
+    var c = this.choices[idx] || DEFAULT_CHOICES[0]
+    this.action = c.action || '自定义动作'
+    this.selectedPart = c.part || '胸'
+    this.weight = num(c.weight, 0)
+    this.reps = Math.max(1, Math.round(num(c.reps, 10)))
+    this.restSec = num(c.rest, 90)
+    if (fromDefaults) this.restoreSession()
+  },
+
+  restoreSession() {
+    // 本场计数只保存在当前页面生命周期内，重进页面不丢手机端快照
+    this.sessionSets = 0
+    this.sessionVolume = 0
+  },
+
+  prevAction() { this.pick(this.choiceIndex - 1, false) },
+  nextAction() { this.pick(this.choiceIndex + 1, false) },
+  partChe() { this.selectedPart = '胸' },
+  partBei() { this.selectedPart = '背' },
+  partTui() { this.selectedPart = '腿' },
+  partJian() { this.selectedPart = '肩' },
+  partFu() { this.selectedPart = '腹' },
+
+  wMinus25() { this.weight = Math.max(0, Math.round((this.weight - 2.5) * 10) / 10) },
+  wMinus5() { this.weight = Math.max(0, Math.round((this.weight - 0.5) * 10) / 10) },
+  wPlus5() { this.weight = Math.round((this.weight + 0.5) * 10) / 10 },
+  wPlus25() { this.weight = Math.round((this.weight + 2.5) * 10) / 10 },
+  rMinus() { this.reps = Math.max(1, this.reps - 1) },
+  rPlus() { this.reps = Math.min(999, this.reps + 1) },
+
+  cycleRest() {
+    var i = REST_STEPS.indexOf(this.restSec)
+    this.restSec = REST_STEPS[(i + 1) % REST_STEPS.length]
+  },
+
+  record() {
+    var that = this
+    var data = {
+      action: this.action,
+      part: this.selectedPart,
+      weight: this.weight + '',
+      reps: this.reps + '',
+      rest: this.restSec
+    }
+    hub.recordSet(data).then(function () {
+      that.sessionSets += 1
+      that.sessionVolume = Math.round((that.sessionVolume + that.weight * that.reps) * 10) / 10
+      that.startRest()
+    })
+  },
+
+  startRest() {
+    if (this.restSec <= 0) return
+    var that = this
+    this.resting = true
+    this.restEndsAt = Date.now() + this.restSec * 1000
+    this.stopTimer()
+    this.tickRest()
+    this.restTimer = setInterval(function () { that.tickRest() }, 500)
+  },
+
+  tickRest() {
+    var left = Math.ceil((this.restEndsAt - Date.now()) / 1000)
+    if (left <= 0) {
+      this.stopTimer()
+      this.resting = false
+      try { vibrator.vibrate({ mode: 'long' }) } catch (e) {}
+      return
+    }
+    var m = Math.floor(left / 60)
+    var s = left % 60
+    this.restLeftText = (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s
+  },
+
+  stopTimer() {
+    if (this.restTimer) {
+      clearInterval(this.restTimer)
+      this.restTimer = null
+    }
+  },
+
+  skipRest() {
+    this.stopTimer()
+    this.resting = false
+  },
+
+  goBack() {
+    router.back()
+  }
+}
+</script>
+
+<style>
+/* 手环 8 Pro 深色主题（336×480 基准，AMOLED 黑底）
+
+   注意：Vela 的 <style> 不支持 @import，所以每个页面的样式块里留了一行占位注释，
+   构建前用 `node tools/inline-style.js` 把本文件整段塞进去（占位注释会被替换掉）。
+   改配色只改这里，然后重跑那个脚本。
+*/
+
+.page {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  background-color: #0B0F14;
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+.topbar {
+  height: 44px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-size: 32px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.subtitle {
+  font-size: 21px;
+  color: #7A8794;
+}
+
+.back {
+  font-size: 24px;
+  color: #6FD8C6;
+  padding-right: 12px;
+}
+
+.card {
+  border-radius: 22px;
+  background-color: #151C24;
+  padding: 10px;
+  margin-bottom: 8px;
+  flex-direction: column;
+}
+
+.card-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.label {
+  font-size: 21px;
+  color: #7A8794;
+}
+
+.value-big {
+  font-size: 46px;
+  color: #EAF0F6;
+  font-weight: bold;
+}
+
+.value-mid {
+  font-size: 28px;
+  color: #EAF0F6;
+}
+
+.trend-up {
+  color: #F2555A;
+}
+
+.trend-down {
+  color: #33C48D;
+}
+
+.trend-flat {
+  color: #8A93A0;
+}
+
+.chip {
+  border-radius: 14px;
+  padding: 5px 14px;
+  background-color: #1F2833;
+  font-size: 19px;
+  color: #9AA6B2;
+}
+
+.chip-on {
+  color: #0B0F14;
+  background-color: #6FD8C6;
+}
+
+.chip-off {
+  color: #5E6B79;
+  background-color: #141A21;
+}
+
+.divider {
+  height: 1px;
+  background-color: #222C37;
+  margin-top: 7px;
+  margin-bottom: 7px;
+}
+
+.cell {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.cell-center {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.hint {
+  font-size: 19px;
+  color: #5E6B79;
+  text-align: center;
+}
+
+.bar-bg {
+  height: 8px;
+  border-radius: 4px;
+  background-color: #222C37;
+  flex: 1;
+}
+
+.bar-fg {
+  height: 8px;
+  border-radius: 4px;
+  background-color: #6FD8C6;
+}
+
+.spark {
+  height: 40px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.spark-bar {
+  width: 5px;
+  margin-right: 3px;
+  border-radius: 1px;
+  background-color: #33546C;
+}
+
+/* 24 小时碎片分布 */
+.hours {
+  height: 59px;
+  flex-direction: row;
+  align-items: flex-end;
+}
+
+.hour-col {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hour-bar {
+  width: 9px;
+  border-radius: 3px;
+  background-color: #33546C;
+}
+
+.hour-bar-hot {
+  background-color: #6FD8C6;
+}
+
+.axis {
+  flex-direction: row;
+  justify-content: space-between;
+  margin-top: 3px;
+}
+
+.axis-text {
+  font-size: 18px;
+  color: #4C5866;
+}
+
+/* 待接入的组件行 */
+.row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.row-main {
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+}
+
+.row-title {
+  font-size: 24px;
+  color: #C8D3DE;
+}
+
+.row-desc {
+  font-size: 18px;
+  color: #5E6B79;
+  margin-top: 2px;
+}
+
+.btn {
+  height: 52px;
+  border-radius: 18px;
+  background-color: #1F2833;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-text {
+  font-size: 22px;
+  color: #9AA6B2;
+}
+
+.btn-primary {
+  background-color: #1B3A36;
+}
+
+/* Vela 不支持后代选择器，强调文字单独给一个 class */
+.btn-text-strong {
+  font-size: 22px;
+  color: #6FD8C6;
+}
+
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background-color: #33C48D;
+  margin-right: 6px;
+}
+
+.status-dot-off {
+  background-color: #5E6B79;
+}
+
+/* ===== GymBuddy 专用 ===== */
+
+.big-num {
+  font-size: 58px;
+  line-height: 62px;
+  color: #F2F7FC;
+  font-weight: bold;
+  text-align: center;
+}
+
+.mid-num {
+  font-size: 32px;
+  color: #F2F7FC;
+  font-weight: bold;
+}
+
+.step-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.step-btn {
+  width: 64px;
+  height: 50px;
+  border-radius: 16px;
+  background-color: #1F2833;
+  align-items: center;
+  justify-content: center;
+}
+
+.step-btn-accent {
+  background-color: #1B3A36;
+}
+
+.step-text {
+  font-size: 26px;
+  color: #6FD8C6;
+}
+
+.step-center {
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+}
+
+.part-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+}
+
+.part-chip {
+  flex: 1;
+  height: 38px;
+  margin-right: 6px;
+  border-radius: 13px;
+  background-color: #1A222C;
+  align-items: center;
+  justify-content: center;
+}
+
+.part-chip-on {
+  background-color: #6FD8C6;
+}
+
+.part-text {
+  font-size: 20px;
+  color: #9AA6B2;
+}
+
+.part-text-on {
+  font-size: 20px;
+  color: #0B0F14;
+  font-weight: bold;
+}
+
+.btn-record {
+  height: 62px;
+  border-radius: 20px;
+  background-color: #6FD8C6;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.btn-record-text {
+  font-size: 28px;
+  color: #0B0F14;
+  font-weight: bold;
+}
+
+.action-item {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.action-name {
+  font-size: 22px;
+  color: #EAF0F6;
+  flex: 1;
+}
+
+.action-meta {
+  font-size: 19px;
+  color: #7A8794;
+}
+
+.action-on {
+  color: #6FD8C6;
+}
+
+.rest-banner {
+  border-radius: 19px;
+  background-color: #1B3A36;
+  padding: 11px;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 9px;
+}
+
+.rest-title {
+  font-size: 21px;
+  color: #8ED9CB;
+}
+
+.rest-num {
+  font-size: 58px;
+  line-height: 64px;
+  color: #6FD8C6;
+  font-weight: bold;
+}
+
+.pending-tag {
+  font-size: 18px;
+  color: #F5B95B;
+}
+
+.input-box {
+  height: 48px;
+  border-radius: 13px;
+  background-color: #1F2833;
+  padding-left: 11px;
+  padding-right: 11px;
+  font-size: 21px;
+  color: #EAF0F6;
+}
+
+/* 历史页列表区：占满剩余高度，底部按钮不被挤出 */
+.scroll-area {
+  flex: 1;
+}
+</style>

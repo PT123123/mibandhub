@@ -1,0 +1,12 @@
+<script>
+import hub from './common/scripts/hub'
+
+export default {
+  onCreate() {
+    hub.init()
+  },
+  onShow() {
+    hub.flush()
+  }
+}
+</script>
