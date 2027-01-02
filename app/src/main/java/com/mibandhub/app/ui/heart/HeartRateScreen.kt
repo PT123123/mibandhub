@@ -176,7 +176,7 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(
                         Brush.linearGradient(
                             listOf(
@@ -185,7 +185,7 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
                             ),
                         ),
                     )
-                    .padding(20.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -199,11 +199,11 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         displayValue(phase, lastBpm),
-                        style = MaterialTheme.typography.displayLarge,
+                        style = MaterialTheme.typography.displayMedium,
                         color = PulseRed,
                     )
                     Spacer(Modifier.width(6.dp))
@@ -211,17 +211,17 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
                         "BPM",
                         style = MaterialTheme.typography.labelMedium,
                         color = PulseRed,
-                        modifier = Modifier.padding(bottom = 10.dp),
+                        modifier = Modifier.padding(bottom = 7.dp),
                     )
                 }
                 // 大数字是「最近一次测量」，不管哪条路测的 —— 来源必须写清楚
                 lastRecord?.let { record ->
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(4.dp))
                     SourceBadge(sourceText(record, devices), record.source)
                 }
 
                 if (modeIndex == 0) {
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(10.dp))
                     if (!configured) {
                         NoticeBanner(
                             title = "还没有配对手环",
@@ -266,7 +266,7 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
                     ) {
                         Text(buttonLabel(phase, lastBpm != null))
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StatusDot(connectionLabel(connection) == "已连接")
                         Spacer(Modifier.width(6.dp))
@@ -277,7 +277,7 @@ fun HeartRateScreen(vm: HeartRateViewModel) {
                         )
                     }
                 } else {
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             Icons.Rounded.FlashlightOn,

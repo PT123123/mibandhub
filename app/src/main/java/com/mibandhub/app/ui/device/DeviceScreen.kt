@@ -130,108 +130,21 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
         Text("设备", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(16.dp))
 
-        if (!paired) {
+        if (!paired || devices.isEmpty()) {
             NoticeBanner(
                 title = "还没有配对手环",
                 tone = NotifyAmber,
                 detail = "本地没存设备 MAC 和 AuthKey，心率页和表盘页都连不上手环。",
                 hint = "用仓库里的 just fetch 能从官方 App 日志里直接读出密钥。",
+                action = {
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { onNavigate(DeviceRoutes.PAIRING_FORM) },
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text("去配对") }
+                },
             )
             Spacer(Modifier.height(12.dp))
-        }
-
-        // ---- 设备卡：状态与连接动作留在目录上，设置一律点进去改 ----
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                        ),
-                    ),
-                )
-                .padding(20.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BandGlyph(deviceKind)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        name ?: "未配对手环",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusDot(connected)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            linkLabel(connection),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (paired) {
-                            Spacer(Modifier.width(8.dp))
-                            KindBadge(deviceKind)
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(18.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-            Spacer(Modifier.height(6.dp))
-
-            KeyValueRow("MAC 地址", mac ?: "未配置")
-            KeyValueRow(
-                "协议",
-                if (deviceKind.isHuami) "华米 BLE · 手环 5" else "小米 Vela · 手环 8 Pro",
-                valueColor = kindAccent(deviceKind),
-            )
-            KeyValueRow(
-                "配对密钥",
-                Pairing.maskAuthKey(authKey),
-                valueColor = if (paired) Mint else PulseRed,
-            )
-            KeyValueRow(
-                "电量",
-                // 只在真的连上时显示：断着的时候手环没上报，留着上一次的数字会骗人。
-                if (connected) battery?.let { "$it%" } ?: "读取中…" else "—",
-            )
-
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = {
-                    when {
-                        !paired -> onNavigate(DeviceRoutes.PAIRING_FORM)
-                        connected -> vm.disconnect()
-                        else -> connect()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = if (connected) {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    )
-                } else {
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    )
-                },
-            ) {
-                Text(
-                    when {
-                        !paired -> "去配对"
-                        connected -> "断开连接"
-                        else -> "连接手环"
-                    },
-                )
-            }
         }
 
         // ---- 连接失败：说清出了什么事 + 怎么办 ----
@@ -322,7 +235,7 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
                                     when {
                                         switching -> "正在切换并连接…"
                                         online -> "已连接"
-                                        isActive -> "未连接 · 点「连接手环」重连"
+                                        isActive -> "未连接 · 点右侧连接"
                                         else -> "点这张卡切换并自动连接"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
@@ -337,6 +250,10 @@ fun DeviceScreen(vm: DeviceViewModel, onNavigate: (String) -> Unit) {
                                 )
                             } else if (!isActive) {
                                 Text("切换", style = MaterialTheme.typography.labelMedium, color = accent)
+                            } else if (!online) {
+                                TextButton(onClick = connect) {
+                                    Text("连接", color = accent)
+                                }
                             }
                         }
                     }
@@ -515,32 +432,4 @@ internal fun KindBadge(kind: DeviceKind, modifier: Modifier = Modifier) {
             .background(accent.copy(alpha = 0.16f))
             .padding(horizontal = 6.dp, vertical = 2.dp),
     )
-}
-
-/** 一个简单的手环图标（纯 Compose 画，不引图标资源），颜色跟着型号走。 */
-@Composable
-private fun BandGlyph(kind: DeviceKind) {
-    val accent = kindAccent(kind)
-    Box(
-        Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(accent.copy(alpha = 0.14f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .size(width = 16.dp, height = 24.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.background),
-        ) {
-            Box(
-                Modifier
-                    .align(Alignment.Center)
-                    .size(width = 8.dp, height = 12.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(accent),
-            )
-        }
-    }
 }

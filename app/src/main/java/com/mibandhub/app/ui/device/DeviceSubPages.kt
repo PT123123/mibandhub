@@ -167,7 +167,7 @@ fun DeviceConnectPage(vm: DeviceViewModel, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
             )
             Text(
-                "连接会一直保持（通知栏和首页实时显示手环状态），到设备页点「断开连接」才断开。",
+                "连接会一直保持（通知栏和首页实时显示手环状态）；设备没连上时，到设备页点手环卡片右侧的「连接」即可。",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mibandhub.app.link.LinkRole
+import com.mibandhub.app.ui.components.CollapsibleSection
 import com.mibandhub.app.ui.components.NavRow
 import com.mibandhub.app.ui.components.NoticeBanner
 import com.mibandhub.app.ui.theme.NotifyAmber
@@ -155,26 +156,13 @@ fun NotifyScreen(
         }
 
         Text(
-            "下面每一项都要点进去才改得到 —— 目录上只显示当前状态。",
+            "常用功能放前面；其余设置收进「更多设置」，点开再看。",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
 
-        // ---- 转发总开关 ----
-        NavRow(
-            title = "转发到手机",
-            subtitle = if (forwardEnabled) {
-                "已开启 · 命中规则的通知会振动提醒"
-            } else {
-                "已关闭 · 手机通知不推到手环"
-            },
-            accent = NotifyAmber,
-            onClick = { onNavigate(NotifyRoutes.FORWARD) },
-        )
-        Spacer(Modifier.height(10.dp))
-
-        // ---- 来电控制：系统电话 / QQ 微信通话的手环来电页 + 拒接/静音 ----
+        // ---- 常用：来电控制 / 关键词过滤 / 敏感信息过滤 ----
         NavRow(
             title = "来电控制",
             subtitle = when {
@@ -187,40 +175,6 @@ fun NotifyScreen(
         )
         Spacer(Modifier.height(10.dp))
 
-        // ---- 主从转发：另一台手机（从机）的通知经本机（主机）推手环 ----
-        NavRow(
-            title = "主从转发",
-            subtitle = when (linkRole) {
-                LinkRole.MASTER -> "本机是主机 · 等待从机连接"
-                LinkRole.SLAVE -> "本机是从机 · " +
-                    (linkSearchStatus.ifBlank { "未发现主机" })
-                LinkRole.NONE -> "未启用 · 可让另一台手机不连手环也能推消息"
-            },
-            accent = NotifyAmber,
-            onClick = { onNavigate(NotifyRoutes.LINK) },
-        )
-        Spacer(Modifier.height(10.dp))
-
-        // ---- 测试通知 ----
-        NavRow(
-            title = "测试通知",
-            subtitle = "真实发一条到手环，验证整条转发链路",
-            accent = NotifyAmber,
-            onClick = { onNavigate(NotifyRoutes.TEST) },
-        )
-        Spacer(Modifier.height(10.dp))
-
-        // ---- 勿扰时段 ----
-        NavRow(
-            title = "勿扰时段",
-            subtitle = "${vm.dndWindowLabel(dndStart, dndEnd)} · " +
-                if (dndEnabled) "已开启" else "已关闭",
-            accent = NotifyAmber,
-            onClick = { onNavigate(NotifyRoutes.DND) },
-        )
-        Spacer(Modifier.height(10.dp))
-
-        // ---- 关键词过滤 ----
         NavRow(
             title = "关键词过滤",
             subtitle = "黑名单 ${keywordBlacklist.size} 条 · 白名单 ${keywordWhitelist.size} 条",
@@ -229,7 +183,6 @@ fun NotifyScreen(
         )
         Spacer(Modifier.height(10.dp))
 
-        // ---- 敏感信息过滤 ----
         NavRow(
             title = "敏感信息过滤",
             subtitle = if (sensitiveEnabled) {
@@ -240,65 +193,117 @@ fun NotifyScreen(
             accent = NotifyAmber,
             onClick = { onNavigate(NotifyRoutes.SENSITIVE) },
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
-        // ---- 防重复 ----
-        NavRow(
-            title = "防重复转发",
-            subtitle = if (dedupeEnabled) "已开启 · $dedupeSeconds 秒内只推一次" else "已关闭",
+        // ---- 更多设置：不常操作的收进折叠区，默认收起 ----
+        CollapsibleSection(
+            title = "更多设置",
             accent = NotifyAmber,
-            onClick = { onNavigate(NotifyRoutes.DEDUPE) },
-        )
-        Spacer(Modifier.height(10.dp))
+            initiallyExpanded = false,
+        ) {
+            // 转发总开关
+            NavRow(
+                title = "转发到手机",
+                subtitle = if (forwardEnabled) {
+                    "已开启 · 命中规则的通知会振动提醒"
+                } else {
+                    "已关闭 · 手机通知不推到手环"
+                },
+                accent = NotifyAmber,
+                onClick = { onNavigate(NotifyRoutes.FORWARD) },
+            )
+            Spacer(Modifier.height(10.dp))
 
-        // ---- 振动模式 ----
-        NavRow(
-            title = "振动",
-            subtitle = "当前：${vibrationLabel(vibration)}",
-            accent = NotifyAmber,
-            onClick = { onNavigate(NotifyRoutes.VIBRATION) },
-        )
-        Spacer(Modifier.height(10.dp))
+            // 主从转发
+            NavRow(
+                title = "主从转发",
+                subtitle = when (linkRole) {
+                    LinkRole.MASTER -> "本机是主机 · 等待从机连接"
+                    LinkRole.SLAVE -> "本机是从机 · " +
+                        (linkSearchStatus.ifBlank { "未发现主机" })
+                    LinkRole.NONE -> "未启用 · 可让另一台手机不连手环也能推消息"
+                },
+                accent = NotifyAmber,
+                onClick = { onNavigate(NotifyRoutes.LINK) },
+            )
+            Spacer(Modifier.height(10.dp))
 
-        // ---- 应用名单 ----
-        NavRow(
-            title = "应用名单",
-            subtitle = "${if (appFilterBlacklist) "黑名单" else "白名单"}模式 · ${appRules.size} 个应用",
-            accent = NotifyAmber,
-            onClick = { onNavigate(NotifyRoutes.APPS) },
-        )
-        Spacer(Modifier.height(10.dp))
+            // 勿扰时段
+            NavRow(
+                title = "勿扰时段",
+                subtitle = "${vm.dndWindowLabel(dndStart, dndEnd)} · " +
+                    if (dndEnabled) "已开启" else "已关闭",
+                accent = NotifyAmber,
+                onClick = { onNavigate(NotifyRoutes.DND) },
+            )
+            Spacer(Modifier.height(10.dp))
 
-        // ---- 转发冲突检测：本 App 转发链路异常 + 别的 App 也在抢着转发 ----
-        // 优先报自己的问题：外部冲突只是重复推送，而自己这条链路断掉是一条都收不到。
-        val conflictCount = conflicts.count { it.conflict }
-        val forwardingBlocked = !notifyPermission || !listenerBound
-        val conflictProblem = forwardingBlocked || conflictCount > 0
-        NavRow(
-            title = "转发冲突检测",
-            subtitle = when {
-                !notifyPermission -> "⚠ 未获得通知使用权 · 转发不会生效，点这里去授权"
-                !listenerBound -> "⚠ 监听服务没被系统启动 · 转发不会生效，点这里排查"
-                conflictCount > 0 -> "$conflictCount 个应用也在转发通知到手环"
-                else -> "未发现其他转发应用"
-            },
-            badge = when {
-                !notifyPermission || !listenerBound -> "!"
-                conflictCount > 0 -> "$conflictCount"
-                else -> "正常"
-            },
-            accent = if (conflictProblem) PulseRed else NotifyAmber,
-            onClick = { onNavigate(NotifyRoutes.CONFLICT) },
-        )
-        Spacer(Modifier.height(10.dp))
+            // 防重复
+            NavRow(
+                title = "防重复转发",
+                subtitle = if (dedupeEnabled) "已开启 · $dedupeSeconds 秒内只推一次" else "已关闭",
+                accent = NotifyAmber,
+                onClick = { onNavigate(NotifyRoutes.DEDUPE) },
+            )
+            Spacer(Modifier.height(10.dp))
 
-        // ---- 最近推送：完整历史本来就在独立页面里 ----
-        NavRow(
-            title = "最近推送",
-            subtitle = "查看全部推送记录（可按应用筛选、搜索）",
-            badge = "${recent.size} 条",
-            accent = NotifyAmber,
-            onClick = { onNavigate(NotifyRoutes.RECENT) },
-        )
+            // 振动模式
+            NavRow(
+                title = "振动",
+                subtitle = "当前：${vibrationLabel(vibration)}",
+                accent = NotifyAmber,
+                onClick = { onNavigate(NotifyRoutes.VIBRATION) },
+            )
+            Spacer(Modifier.height(10.dp))
+
+            // 应用名单
+            NavRow(
+                title = "应用名单",
+                subtitle = "${if (appFilterBlacklist) "黑名单" else "白名单"}模式 · ${appRules.size} 个应用",
+                accent = NotifyAmber,
+                onClick = { onNavigate(NotifyRoutes.APPS) },
+            )
+            Spacer(Modifier.height(10.dp))
+
+            // 测试通知
+            NavRow(
+                title = "测试通知",
+                subtitle = "真实发一条到手环，验证整条转发链路",
+                accent = NotifyAmber,
+                onClick = { onNavigate(NotifyRoutes.TEST) },
+            )
+            Spacer(Modifier.height(10.dp))
+
+            // 转发冲突检测
+            val conflictCount = conflicts.count { it.conflict }
+            val forwardingBlocked = !notifyPermission || !listenerBound
+            val conflictProblem = forwardingBlocked || conflictCount > 0
+            NavRow(
+                title = "转发冲突检测",
+                subtitle = when {
+                    !notifyPermission -> "⚠ 未获得通知使用权 · 转发不会生效，点这里去授权"
+                    !listenerBound -> "⚠ 监听服务没被系统启动 · 转发不会生效，点这里排查"
+                    conflictCount > 0 -> "$conflictCount 个应用也在转发通知到手环"
+                    else -> "未发现其他转发应用"
+                },
+                badge = when {
+                    !notifyPermission || !listenerBound -> "!"
+                    conflictCount > 0 -> "$conflictCount"
+                    else -> "正常"
+                },
+                accent = if (conflictProblem) PulseRed else NotifyAmber,
+                onClick = { onNavigate(NotifyRoutes.CONFLICT) },
+            )
+            Spacer(Modifier.height(10.dp))
+
+            // 最近推送
+            NavRow(
+                title = "最近推送",
+                subtitle = "查看全部推送记录（可按应用筛选、搜索）",
+                badge = "${recent.size} 条",
+                accent = NotifyAmber,
+                onClick = { onNavigate(NotifyRoutes.RECENT) },
+            )
+        }
     }
 }
